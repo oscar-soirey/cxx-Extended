@@ -32,6 +32,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent
 EXE = ".exe" if os.name == "nt" else ""
 EXPECTED_EXIT = {"cpp_regression": 27}
+NEEDS_CXX20 = {"Modern"}
 
 
 class Failure(Exception):
@@ -154,7 +155,7 @@ def main():
     suite = Suite(options, work)
     tests = []
     for pattern in ("Language/*.cppe", "Library/*.cppe", "SelfHost/Cases/*.cppe", "v0.2/examples/*.cppe", "../Examples/*.cppe"):
-        tests += [(path, suite.program) for path in sorted(HERE.glob(pattern))]
+        tests += [(path, suite.program) for path in sorted(HERE.glob(pattern)) if options.std != "c++17" or path.stem not in NEEDS_CXX20]
     tests += [(path, suite.project) for path in sorted(HERE.glob("SelfHost/Multi/*/"))]
     for pattern in ("Errors/*.cppe", "SelfHost/Errors/*.cppe"):
         tests += [(path, suite.error) for path in sorted(HERE.glob(pattern))]
