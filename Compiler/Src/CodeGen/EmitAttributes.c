@@ -24,6 +24,8 @@ static size_t attribute_position(const IR *ir, const IRNode *n) {
     return i;
 }
 
+/* C++ attribute for a lifecycle decorator: @deprecated("x") ->
+   [[deprecated("x")]], @experimental("x") -> CXXE_EXPERIMENTAL("x"). */
 static char *attribute_text(Emit *e, const IRNode *d) {
     size_t close = (size_t)d->last_tok;
     int experimental = !strcmp(d->name, "experimental");
@@ -48,6 +50,8 @@ static char *attribute_text(Emit *e, const IRNode *d) {
     return str_take(&s);
 }
 
+/* The attributes go at the start of the declaration, before the decorator
+   that is removed: they are inserted in front of a token. */
 void plan_lifecycle_attributes(Emit *e) {
     const IR *ir = e->ir;
     size_t i;
@@ -60,6 +64,7 @@ void plan_lifecycle_attributes(Emit *e) {
     }
 }
 
+/* A property gives two methods: its attributes are repeated on both. */
 char *property_attributes(Emit *e, const IRNode *prop) {
     int64_t c;
     Str s;
