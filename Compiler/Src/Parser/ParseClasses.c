@@ -8,11 +8,14 @@
 #include "Parser/ParserInternal.h"
 #include "Core/Memory.h"
 #include "Ir/Ir.h"
-#include "Sema/TypeLookup.h"
 
-static void mark_access(IR *ir, int64_t node, int access) {
-    ir->nodes[node].flags = (ir->nodes[node].flags & ~NF_ACCESS_MASK) | (uint32_t)access;
+void mark_access(IR *ir, int64_t node, uint32_t access) {
+    ir->nodes[node].flags = (ir->nodes[node].flags & ~NF_ACCESS_MASK) | access;
 }
+
+/* ------------------------------------------------------------------------- */
+/* Properties                                                                 */
+/* ------------------------------------------------------------------------- */
 
 int64_t property_child_kind(const IR *ir, const IRNode *prop, NodeKind kind) {
     int64_t c;
@@ -25,260 +28,200 @@ int property_has_get(const IR *ir, const IRNode *prop) { return property_child_k
 
 int property_has_set(const IR *ir, const IRNode *prop) { return property_child_kind(ir, prop, N_PROPERTY_SET) >= 0; }
 
-static int parse_property(Parser *p, size_t a, size_t b, int64_t cls, int access, size_t *end_out) {
-    size_t name_i, brace, close, i;
-    if (a > b || !str_eq(pt(p, a), "property") || a + 1 > b || !is_identifier(p, a + 1)) return 0;
-    name_i = a + 1;
-    brace = name_i + 1;
-    if (brace > b || !str_eq(pt(p, brace), "{")) return 0;
-    close = find_matching(p, brace, b + 1);
-    if (close > b) return 0;
-    {
-        int64_t prop = ir_add_node(p->ir, N_PROPERTY, a, close, cls);
-        node_set_name(p->ir, prop, pt(p, name_i));
-        node_set_qualified_scope(p, prop, pt(p, name_i));
-        node_set_value_range(p, prop, a, close);
-        mark_access(p->ir, prop, access);
-        ir_add_child(p->ir, cls, prop);
-        for (i = brace + 1; i < close; ) {
-            if ((str_eq(pt(p, i), "get") || str_eq(pt(p, i), "set")) && i + 1 < close && str_eq(pt(p, i + 1), "{")) {
-                size_t oc = find_matching(p, i + 1, close + 1);
-                if (oc <= close) {
-                    NodeKind nk = str_eq(pt(p, i), "get") ? N_PROPERTY_GET : N_PROPERTY_SET;
-                    int64_t child = ir_add_node(p->ir, nk, i, oc, prop);
-                    node_set_name(p->ir, child, pt(p, i));
-                    node_set_value_range(p, child, i, oc);
-                    ir_add_child(p->ir, prop, child);
-                    i = oc + 1;
-                    continue;
-                }
-            }
-            i++;
-        }
-        if (!property_has_get(p->ir, &p->ir->nodes[prop]) && !property_has_set(p->ir, &p->ir->nodes[prop]))
-            ir_die_at(p->ir, name_i, "property '%s' must contain at least a get or set block", pt(p, name_i));
-        parser_apply_pending(p, prop);
-        if (end_out) *end_out = close;
-        return 1;
-    }
+static void parse_accessor(Parser *p, int64_t prop, size_t a, size_t close) {
+    NodeKind kind = str_eq(pt(p, a), "get") ? N_PROPERTY_GET : N_PROPERTY_SET;
+    int64_t n;
+    if (property_child_kind(p->ir, &p->ir->nodes[prop], kind) >= 0)
+        ir_die_at(p->ir, a, "property '%s' has more than one %s block", p->ir->nodes[prop].name, pt(p, a));
+    n = ir_add_node(p->ir, kind, a, close, prop);
+    node_set_name(p->ir, n, pt(p, a));
+    p->ir->nodes[n].tok_a = p->ir->nodes[n].tok_b = a + 1;
+    ir_add_child(p->ir, prop, n);
+    if (close > a + 2) add_expr_nodes(p, n, a + 2, close - 1);
 }
 
-static int find_field_in_class_by_name(const IR *ir, int64_t cls, const char *name, int64_t *out_id) {
-    int64_t c;
-    if (cls < 0 || (size_t)cls >= ir->node_count || !name || !*name) return 0;
-    for (c = ir->nodes[cls].first_child; c >= 0; c = ir->nodes[c].next_sibling) {
-        const IRNode *n = &ir->nodes[c];
-        if (n->kind == N_FIELD_DECL && n->name && strcmp(n->name, name) == 0) {
-            if (out_id) *out_id = c;
-            return 1;
-        }
+/* property name { get {...} set {...} }        backed by the field `name`
+   property Type name { get {...} set {...} }   computed, no backing field */
+size_t parse_property(Parser *p, size_t a, size_t b, const ClassScope *cls) {
+    size_t brace = a + 1, close, name_i, i;
+    int64_t prop;
+    while (brace <= b && !str_eq(pt(p, brace), "{") && !str_eq(pt(p, brace), ";") && !str_eq(pt(p, brace), "=") && !str_eq(pt(p, brace), "(")) brace++;
+    if (brace > b || !str_eq(pt(p, brace), "{")) return TOK_NONE;
+    name_i = brace - 1;
+    if (name_i <= a || !is_identifier(p, name_i)) return TOK_NONE;
+    /* `property x{5};` is a C++ field whose type is called `property`. */
+    if (str_eq(pt(p, brace + 1), "get") || str_eq(pt(p, brace + 1), "set")) { if (!str_eq(pt(p, brace + 2), "{")) return TOK_NONE; }
+    else if (!str_eq(pt(p, brace + 1), "}") || str_eq(pt(p, brace + 2), ";")) return TOK_NONE;
+    close = tok_match(&p->ir->tokens, brace);
+    if (close == TOK_NONE || close > b) ir_die_at(p->ir, name_i, "unterminated property '%s'", pt(p, name_i));
+
+    prop = ir_add_node(p->ir, N_PROPERTY, a, close, cls->node);
+    node_set_name(p->ir, prop, pt(p, name_i));
+    node_set_qualified_scope(p, prop, pt(p, name_i));
+    node_set_value_range(p, prop, a, close);
+    if (name_i > a + 1) {
+        node_set_type_range(p, prop, a + 1, name_i - 1);
+        p->ir->nodes[prop].flags |= NF_PROPERTY_COMPUTED;
     }
-    return 0;
+    mark_access(p->ir, prop, cls->access);
+    ir_add_child(p->ir, cls->node, prop);
+    parser_apply_pending(p, prop);
+    for (i = brace + 1; i < close;) {
+        size_t oc;
+        if (!(str_eq(pt(p, i), "get") || str_eq(pt(p, i), "set")) || !str_eq(pt(p, i + 1), "{"))
+            ir_die_at(p->ir, i, "expected a get or set block in property '%s'", pt(p, name_i));
+        oc = find_matching(p, i + 1, close + 1);
+        parse_accessor(p, prop, i, oc);
+        i = oc + 1;
+    }
+    if (!property_has_get(p->ir, &p->ir->nodes[prop]) && !property_has_set(p->ir, &p->ir->nodes[prop]))
+        ir_die_at(p->ir, name_i, "property '%s' must contain at least a get or set block", pt(p, name_i));
+    return close;
 }
 
 static void validate_class_properties(const IR *ir, int64_t cls) {
-    int64_t c;
-    if (cls < 0 || (size_t)cls >= ir->node_count) return;
+    int64_t c, f;
     for (c = ir->nodes[cls].first_child; c >= 0; c = ir->nodes[c].next_sibling) {
-        const IRNode *prop = &ir->nodes[c];
-        int64_t field = -1;
-        if (prop->kind != N_PROPERTY || !prop->name || !*prop->name) continue;
-        if (!find_field_in_class_by_name(ir, cls, prop->name, &field)) {
-            ir_die_at(ir, prop->first_tok, "property '%s' must have a variable with the exact same name in the same type", prop->name);
-        }
-    }
-}
-
-void add_property_assignment_nodes_in_range(Parser *p, int64_t parent, size_t a, size_t b) {
-    size_t start=a,i;
-    int par=0,br=0,cur=0;
-    for(i=a;i<=b;++i){
-        const char*t=pt(p,i);
-        if(!strcmp(t,"("))par++; else if(!strcmp(t,")")&&par)par--; else if(!strcmp(t,"["))br++; else if(!strcmp(t,"]")&&br)br--; else if(!strcmp(t,"{"))cur++; else if(!strcmp(t,"}")&&cur)cur--;
-        if((!par&&!br&&!cur&&strcmp(t,";")==0) || (i==b)){
-            size_t end = (i==b && strcmp(t,";")!=0) ? i : i;
-            if(start<=end){
-                size_t op=SIZE_MAX;
-                if(looks_like_assignment(p,start,end,&op) && op>start && is_identifier(p,op-1)){
-                    size_t pn=op-1;
-                    int64_t pid=-1;
-                    if(pn>start && (str_eq(pt(p,pn-1),".")||str_eq(pt(p,pn-1),"->")) &&
-                       resolve_property_for_member_ir(p->ir, pn - 1, pt(p, pn - 2), pt(p, pn), &pid)){
-                        int64_t n=ir_add_node(p->ir,N_ASSIGN_EXPR,start,end,parent);
-                        node_set_name(p->ir,n,pt(p,op));
-                        node_set_value_range(p, n, start, end);
-                        ir_add_child(p->ir,parent,n);
-                    }
-                }
-            }
-            start=i+1;
-        }
-    }
-}
-
-static void parse_class_body(Parser *p, size_t a, size_t b, int64_t cls, const char *class_name) {
-    size_t i = a, start = a;
-    int access = (p->ir->nodes[cls].kind == N_CLASS) ? NF_ACCESS_PRIVATE : NF_ACCESS_PUBLIC;
-
-    while (i <= b) {
-        if (str_eq(pt(p, i), "public") || str_eq(pt(p, i), "protected") || str_eq(pt(p, i), "private")) {
-            if (i + 1 <= b && str_eq(pt(p, i + 1), ":") && start == i) {
-                if (str_eq(pt(p, i), "public")) access = NF_ACCESS_PUBLIC;
-                else if (str_eq(pt(p, i), "protected")) access = NF_ACCESS_PROTECTED;
-                else access = NF_ACCESS_PRIVATE;
-                i += 2;
-                start = i;
-                continue;
-            }
-        }
-
-        if (str_eq(pt(p, i), "@")) {
-            if (start < i) {
-                /* An incomplete previous declaration: keep it losslessly. */
-                int64_t raw = ir_add_node(p->ir, N_RAW, start, i - 1, cls);
-                node_set_value_range(p, raw, start, i - 1);
-                mark_access(p->ir, raw, access);
-                ir_add_child(p->ir, cls, raw);
-                parser_apply_pending(p, raw);
-            }
-            parse_decorator_sequence(p, &i, b, cls);
-            start = i;
+        const IRNode *prop = &ir->nodes[c], *field = NULL;
+        if (prop->kind != N_PROPERTY) continue;
+        for (f = ir->nodes[cls].first_child; f >= 0; f = ir->nodes[f].next_sibling)
+            if (ir->nodes[f].kind == N_FIELD_DECL && str_eq(ir->nodes[f].name, prop->name)) { field = &ir->nodes[f]; break; }
+        if (prop->flags & NF_PROPERTY_COMPUTED) {
+            if (field) ir_die_at(ir, prop->first_tok, "computed property '%s' has the same name as a variable; write 'property %s' without a type to wrap that variable", prop->name, prop->name);
             continue;
         }
-
-        if (str_eq(pt(p, i), "property") && start == i) {
-            size_t property_end = SIZE_MAX;
-            if (parse_property(p, i, b, cls, access, &property_end)) {
-                i = property_end + 1;
-                start = i;
-                continue;
-            }
-        }
-
-        if (str_eq(pt(p, i), ";")) {
-            if (start <= i) {
-                size_t open = find_top_call_paren(p, start, i);
-                int64_t n;
-                n = -1;
-                if (open != SIZE_MAX && parse_function_like(p, start, i, cls, class_name, open, &n)) {
-                    if (n >= 0) mark_access(p->ir, n, access);
-                    if (n >= 0) parser_apply_pending(p, n);
-                } else {
-                    n = ir_add_node(p->ir, N_FIELD_DECL, start, i, cls);
-                    infer_decl_name_type(p, start, i, n);
-                    mark_access(p->ir, n, access);
-                    ir_add_child(p->ir, cls, n);
-                    parser_apply_pending(p, n);
-                }
-            }
-            start = i + 1;
-        } else if (str_eq(pt(p, i), "{") && start < i) {
-            /* Function definition: parse_function_like knows how to consume its body. */
-            size_t open_paren = find_top_call_paren(p, start, i);
-            if (open_paren != SIZE_MAX) {
-                size_t e = find_stmt_end(p, start, b + 1);
-                /* Consume exactly a member-function body here. The general
-                   find_stmt_end() helper intentionally continues through
-                   nested braces until a top-level semicolon, but a class
-                   body has subsequent members that must remain visible. */
-                if (str_eq(pt(p, i), "{")) {
-                    size_t body_close = find_matching(p, i, b + 1);
-                    if (body_close <= b) e = body_close;
-                }
-                int64_t n = -1;
-                if (parse_function_like(p, start, e, cls, class_name, open_paren, &n) && n >= 0) {
-                    mark_access(p->ir, n, access);
-                    parser_apply_pending(p, n);
-                    i = e;
-                    start = e + 1;
-                }
-            }
-        }
-        i++;
-    }
-
-    if (start <= b) {
-        int64_t raw = ir_add_node(p->ir, N_RAW, start, b, cls);
-        node_set_value_range(p, raw, start, b);
-        mark_access(p->ir, raw, access);
-        ir_add_child(p->ir, cls, raw);
-        parser_apply_pending(p, raw);
+        if (!field)
+            ir_die_at(ir, prop->first_tok, "property '%s' must have a variable with the exact same name in the same type (or give it a type to make it a computed property: 'property int %s')", prop->name, prop->name);
+        if (field->type && strstr(field->type, "static"))
+            ir_die_at(ir, prop->first_tok, "property '%s' cannot wrap a static variable", prop->name);
     }
 }
 
-void parse_class(Parser *p, size_t a, size_t b, int64_t parent, NodeKind kind) {
-    size_t i = a + 1, name_i = SIZE_MAX, brace = SIZE_MAX, close = SIZE_MAX;
-    char *name = NULL, *qname = NULL;
-    while (i <= b && i < p->end) {
-        if (is_identifier(p, i) && name_i == SIZE_MAX) name_i = i;
-        if (str_eq(pt(p, i), "{")) { brace = i; break; }
-        i++;
-    }
-    if (brace == SIZE_MAX) {
-        int64_t n = ir_add_node(p->ir, kind, a, b, parent);
-        mark_access(p->ir, n, kind == N_CLASS ? NF_ACCESS_PRIVATE : NF_ACCESS_PUBLIC);
-        node_set_value_range(p, n, a, b);
-        if (name_i != SIZE_MAX) {
-            name = xstrdup0(pt(p, name_i));
-            qname = scope_qualified(p, name);
-            node_set_name(p->ir, n, name);
-            node_set_qualified(p->ir, n, qname);
+/* ------------------------------------------------------------------------- */
+/* Classes                                                                    */
+/* ------------------------------------------------------------------------- */
+
+/* Declarators between a class/enum body and its `;`: `struct { } bits;` */
+static size_t parse_trailing_declarators(Parser *p, size_t close, size_t b, int64_t parent, const ClassScope *outer, const char *type) {
+    const TokenVec *tv = &p->ir->tokens;
+    size_t end = find_stmt_end(p, close + 1, b + 1), next = close + 1, s, e;
+    if (close + 1 > b) return close;
+    if (!str_eq(pt(p, end), ";")) return close;
+    if (end > close + 1) {
+        while (tok_next_item(tv, &next, end - 1, 0, &s, &e)) {
+            int64_t n = ir_add_node(p->ir, outer ? N_FIELD_DECL : N_VAR_DECL, s, e, parent);
+            size_t name = s;
+            while (name < e && !is_identifier(p, name)) name++;
+            node_set_name(p->ir, n, pt(p, name));
+            node_set_qualified_scope(p, n, pt(p, name));
+            node_set_type(p->ir, n, type);
+            node_set_value_range(p, n, s, e);
+            if (outer) mark_access(p->ir, n, outer->access);
+            ir_add_child(p->ir, parent, n);
         }
+    }
+    return end;
+}
+
+size_t parse_class(Parser *p, size_t a, size_t b, int64_t parent, const ClassScope *outer) {
+    const TokenVec *tv = &p->ir->tokens;
+    NodeKind kind = str_eq(pt(p, a), "class") ? N_CLASS : str_eq(pt(p, a), "struct") ? N_STRUCT : N_UNION;
+    size_t i, name_i = TOK_NONE, brace = TOK_NONE, base_colon = TOK_NONE, close, end;
+    ClassScope scope;
+    int64_t n;
+    for (i = a + 1; i <= b; ++i) {
+        const char *t = pt(p, i);
+        if (str_eq(t, "{")) { brace = i; break; }
+        if (str_eq(t, ";")) break;
+        if (str_eq(t, "[")) { i = find_matching(p, i, b + 1); continue; }
+        if (str_eq(t, "alignas") || str_eq(t, "__declspec") || str_eq(t, "__attribute__") || str_eq(t, "decltype")) {
+            i = find_matching(p, i + 1, b + 1);
+            continue;
+        }
+        if (str_eq(t, "<")) { size_t m = tok_template_close(tv, i, b); if (m == TOK_NONE) return TOK_NONE; i = m; continue; }
+        if (base_colon != TOK_NONE) continue;
+        if (str_eq(t, ":")) { base_colon = i; continue; }
+        /* The name is the last identifier: `class API_EXPORT Name final`. */
+        if (is_identifier(p, i)) { if (!(str_eq(t, "final") && name_i != TOK_NONE)) name_i = i; continue; }
+        if (str_eq(t, "::")) continue;
+        return TOK_NONE; /* `struct S* p`, `struct S f()`... */
+    }
+    if (brace == TOK_NONE) {
+        if (i > b || name_i != a + 1 || i != a + 2) return TOK_NONE; /* not `struct X;` */
+        n = ir_add_node(p->ir, kind, a, i, parent);
+        node_set_name(p->ir, n, pt(p, name_i));
+        node_set_qualified_scope(p, n, pt(p, name_i));
+        node_set_value_range(p, n, a, i);
+        p->ir->nodes[n].flags |= NF_FORWARD_DECL;
         ir_add_child(p->ir, parent, n);
         parser_apply_pending(p, n);
-        free(name); free(qname);
-        return;
+        return i;
     }
     close = find_matching(p, brace, b + 1);
-    if (close > b) close = b;
-    {
-        int64_t n = ir_add_node(p->ir, kind, a, close, parent);
-        mark_access(p->ir, n, kind == N_CLASS ? NF_ACCESS_PRIVATE : NF_ACCESS_PUBLIC);
-        if (name_i != SIZE_MAX) {
-            name = xstrdup0(pt(p, name_i));
-            qname = scope_qualified(p, name);
-            node_set_name(p->ir, n, name);
-            node_set_qualified(p->ir, n, qname);
-            scope_push(p, name);
-        }
-        node_set_value_range(p, n, a, close);
-        ir_add_child(p->ir, parent, n);
-        parser_apply_pending(p, n);
-        if (name_i != SIZE_MAX) {
-            parse_class_body(p, brace + 1, close ? close - 1 : close, n, name);
-            validate_class_properties(p->ir, n);
-        }
-        if (name_i != SIZE_MAX) scope_pop(p);
+    n = ir_add_node(p->ir, kind, a, close, parent);
+    scope.node = n;
+    scope.access = kind == N_CLASS ? NF_ACCESS_PRIVATE : NF_ACCESS_PUBLIC;
+    scope.name = name_i != TOK_NONE ? pt(p, name_i) : "";
+    mark_access(p->ir, n, outer ? outer->access : NF_ACCESS_PUBLIC);
+    if (name_i != TOK_NONE) {
+        node_set_name(p->ir, n, scope.name);
+        node_set_qualified_scope(p, n, scope.name);
     }
-    free(name); free(qname);
+    if (base_colon != TOK_NONE) node_set_type_range(p, n, base_colon + 1, brace - 1); /* base classes */
+    node_set_value_range(p, n, a, close);
+    p->ir->nodes[n].tok_b = brace;
+    ir_add_child(p->ir, parent, n);
+    parser_apply_pending(p, n);
+    scope_push(p, scope.name);
+    if (close > brace + 1) parse_items(p, brace + 1, close - 1, n, &scope);
+    if (*scope.name) scope_pop(p);
+    validate_class_properties(p->ir, n);
+    end = parse_trailing_declarators(p, close, b, parent, outer, scope.name);
+    return end;
 }
 
-void parse_enum(Parser *p, size_t a, size_t b, int64_t parent) {
-    size_t i = a + 1, brace = SIZE_MAX, name_i = SIZE_MAX;
-    while (i <= b) {
-        if (is_identifier(p, i) && name_i == SIZE_MAX) name_i = i;
-        if (str_eq(pt(p, i), "{")) { brace = i; break; }
-        i++;
+/* ------------------------------------------------------------------------- */
+/* Enums                                                                      */
+/* ------------------------------------------------------------------------- */
+
+size_t parse_enum(Parser *p, size_t a, size_t b, int64_t parent, const ClassScope *outer) {
+    const TokenVec *tv = &p->ir->tokens;
+    size_t i = a + 1, brace = TOK_NONE, name_i = TOK_NONE, close, next, s, e;
+    int64_t en;
+    int scoped = str_eq(pt(p, i), "class") || str_eq(pt(p, i), "struct");
+    if (scoped) i++;
+    for (; i <= b; ++i) {
+        const char *t = pt(p, i);
+        if (str_eq(t, "{")) { brace = i; break; }
+        if (str_eq(t, ";")) return i; /* opaque declaration */
+        if (str_eq(t, "[")) { i = find_matching(p, i, b + 1); continue; }
+        if (is_identifier(p, i) && name_i == TOK_NONE) name_i = i;
+        else if (str_eq(t, "(") || str_eq(t, "=") || str_eq(t, "*") || str_eq(t, "&")) return TOK_NONE;
     }
-    if (brace == SIZE_MAX) return;
-    size_t close = find_matching(p, brace, b + 1);
-    if (close > b) close = b;
-    int64_t en = ir_add_node(p->ir, N_ENUM, a, close, parent);
-    if (name_i != SIZE_MAX) {
+    if (brace == TOK_NONE) return TOK_NONE;
+    close = find_matching(p, brace, b + 1);
+    en = ir_add_node(p->ir, N_ENUM, a, close, parent);
+    if (name_i != TOK_NONE) {
         node_set_name(p->ir, en, pt(p, name_i));
         node_set_qualified_scope(p, en, pt(p, name_i));
     }
+    if (scoped) p->ir->nodes[en].flags |= NF_ENUM_SCOPED;
+    mark_access(p->ir, en, outer ? outer->access : NF_ACCESS_PUBLIC);
+    p->ir->nodes[en].tok_b = brace;
     ir_add_child(p->ir, parent, en);
-    size_t s = brace + 1;
-    for (i = brace + 1; i <= close; ++i) {
-        if (str_eq(pt(p, i), ",") || i == close) {
-            if (s < i) {
-                int64_t e = ir_add_node(p->ir, N_ENUMERATOR, s, i == close ? i - 1 : i - 1, en);
-                if (is_identifier(p, s)) node_set_name(p->ir, e, pt(p, s));
-                node_set_value_range(p, e, s, i - 1);
-                ir_add_child(p->ir, en, e);
-            }
-            s = i + 1;
-        }
+    parser_apply_pending(p, en);
+    next = brace + 1;
+    while (close > brace + 1 && tok_next_item(tv, &next, close - 1, 1, &s, &e)) {
+        int64_t v;
+        /* Decorators (@deprecated...) in front of an enumerator. */
+        if (str_eq(pt(p, s), "@")) parse_decorator_sequence(p, &s, e);
+        while (s < e && pk(p, s) == TK_PP) s++;
+        if (!tok_is_ident(tv, s)) continue;
+        v = ir_add_node(p->ir, N_ENUMERATOR, s, e, en);
+        node_set_name(p->ir, v, pt(p, s));
+        node_set_value_range(p, v, s, e);
+        ir_add_child(p->ir, en, v);
+        parser_apply_pending(p, v);
     }
+    return parse_trailing_declarators(p, close, b, parent, outer, p->ir->nodes[en].name);
 }

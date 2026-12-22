@@ -21,78 +21,36 @@ uint32_t pk(Parser *p, size_t i) {
     return p->ir->tokens.v[i].kind;
 }
 
-static int peq(Parser *p, size_t i, const char *s) { return str_eq(pt(p, i), s); }
-
 int is_word_tok(Parser *p, size_t i) {
     uint32_t k = pk(p, i);
     return k == TK_IDENTIFIER || k == TK_NUMBER || k == TK_STRING || k == TK_CHAR;
 }
 
+/* `dynamic` is the only CXXE word reserved everywhere; `property`, `match`,
+   `defer`... are recognised from their context and stay usable as names. */
 int is_keyword(const char *s) {
-    static const char *const kws[] = {
-        "alignas","alignof","and","and_eq","asm","atomic_cancel","atomic_commit",
-        "atomic_noexcept","auto","bitand","bitor","bool","break","case","catch",
-        "char","char8_t","char16_t","char32_t","class","compl","concept","const",
-        "consteval","constexpr","constinit","const_cast","continue","co_await","co_return",
-        "co_yield","decltype","default","delete","do","double","dynamic_cast","else",
-        "enum","explicit","export","extern","false","float","for","friend","goto",
-        "if","inline","int","long","mutable","namespace","new","noexcept","not","not_eq",
-        "nullptr","operator","or","or_eq","private","protected","public","reflexpr","register",
-        "reinterpret_cast","requires","return","short","signed","sizeof","static","static_assert",
-        "static_cast","struct","switch","synchronized","template","this","thread_local","throw",
-        "true","try","typedef","typeid","typename","union","unsigned","using","virtual","void",
-        "volatile","wchar_t","while","dynamic","match","xor","xor_eq","module","import","override","final","transaction_safe",
-        "transaction_safe_dynamic","__attribute__","__declspec","nullptr","constinit","requires","concept",
-        NULL
-    };
-    size_t i;
-    for (i = 0; kws[i]; ++i) if (strcmp(kws[i], s) == 0) return 1;
-    return 0;
+    return is_cpp_keyword(s) || strcmp(s, "dynamic") == 0;
 }
 
 int is_identifier(Parser *p, size_t i) {
     return pk(p, i) == TK_IDENTIFIER && !is_keyword(pt(p, i));
 }
 
-int is_decorator_identifier(Parser *p, size_t i) {
-    return pk(p, i) == TK_IDENTIFIER || pk(p, i) == TK_PUNCT;
-}
-
-static size_t skip_balanced(Parser *p, size_t i, size_t end, const char *open, const char *close) {
-    int depth = 0;
-    while (i < end) {
-        if (peq(p, i, open)) depth++;
-        else if (peq(p, i, close)) {
-            depth--;
-            if (depth == 0) return i;
-        }
-        i++;
-    }
-    return end ? end - 1 : 0;
-}
-
+/* Matching bracket of open_i, clamped to end - 1 when unbalanced. */
 size_t find_matching(Parser *p, size_t open_i, size_t end) {
-    const char *open = pt(p, open_i);
-    const char *close = NULL;
-    if (str_eq(open, "(")) close = ")";
-    else if (str_eq(open, "[")) close = "]";
-    else if (str_eq(open, "{")) close = "}";
-    else if (str_eq(open, "<")) close = ">";
-    else return open_i;
-    return skip_balanced(p, open_i, end, open, close);
+    size_t m = tok_match(&p->ir->tokens, open_i);
+    if (m == TOK_NONE || m < open_i || m >= end) return end ? end - 1 : 0;
+    return m;
 }
 
 size_t find_stmt_end(Parser *p, size_t i, size_t end) {
-    int par = 0, br = 0, cur = 0;
-    while (i < end) {
-        if (peq(p, i, "(")) par++;
-        else if (peq(p, i, ")")) { if (par) par--; }
-        else if (peq(p, i, "[")) br++;
-        else if (peq(p, i, "]")) { if (br) br--; }
-        else if (peq(p, i, "{")) cur++;
-        else if (peq(p, i, "}")) { if (cur) cur--; else return i; }
-        else if (peq(p, i, ";") && par == 0 && br == 0 && cur == 0) return i;
-        i++;
+    for (; i < end; ++i) {
+        const char *t = pt(p, i);
+        if (!strcmp(t, "(") || !strcmp(t, "[") || !strcmp(t, "{")) {
+            size_t m = tok_match(&p->ir->tokens, i);
+            if (m == TOK_NONE || m >= end) break;
+            i = m;
+        } else if (!strcmp(t, ";") || !strcmp(t, "}")) return i;
     }
     return end ? end - 1 : 0;
 }

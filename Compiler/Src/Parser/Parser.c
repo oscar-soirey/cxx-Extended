@@ -1,7 +1,8 @@
 /*
  * Parser/Parser.c
  *
- * Region/statement dispatcher and parse_source entry point.
+ * Declaration dispatcher (namespace scope and class bodies) and the
+ * parse_source entry point.
  */
 
 #include "Core/Common.h"
@@ -11,256 +12,211 @@
 #include "Lexer/Token.h"
 #include "Parser/ParserInternal.h"
 
-/* End token (inclusive) of the single declaration starting at `a`:
-   - a function definition ends at its body's closing brace;
-   - a class/struct/union/enum, a variable with a braced initializer, an alias
-     or a concept ends at the next top-level ';'. */
-static size_t find_decl_end(Parser *p, size_t a, size_t b) {
-    size_t i = a;
-    int saw_eq = 0, is_type = 0;
-    while (i <= b && (str_eq(pt(p, i), "[[") || str_eq(pt(p, i), "export"))) {
-        if (str_eq(pt(p, i), "[[")) { while (i <= b && !str_eq(pt(p, i), "]]")) i++; }
-        i++;
-    }
-    if (i <= b && (str_eq(pt(p, i), "class") || str_eq(pt(p, i), "struct") ||
-                   str_eq(pt(p, i), "union") || str_eq(pt(p, i), "enum") ||
-                   str_eq(pt(p, i), "using") || str_eq(pt(p, i), "concept"))) is_type = 1;
-    for (; i <= b; ++i) {
-        const char *t = pt(p, i);
-        if (str_eq(t, "(") || str_eq(t, "[")) { size_t c = find_matching(p, i, b + 1); if (c > b) return b; i = c; continue; }
-        if (str_eq(t, "=")) saw_eq = 1;
-        if (str_eq(t, ";")) return i;
-        if (str_eq(t, "{")) {
-            size_t c = find_matching(p, i, b + 1);
-            if (c > b) return b;
-            if (!saw_eq && !is_type) return c;
-            i = c;
-        }
-    }
-    return b;
+static int64_t add_range_node(Parser *p, NodeKind kind, size_t a, size_t b, int64_t parent) {
+    int64_t n = ir_add_node(p->ir, kind, a, b, parent);
+    node_set_value_range(p, n, a, b);
+    ir_add_child(p->ir, parent, n);
+    return n;
 }
 
-static void parse_region_items(Parser *p, size_t a, size_t b, int64_t parent, int class_context, const char *class_name) {
-    size_t i = a;
-    while (i <= b) {
-        if (pk(p, i) == TK_PP) {
-            parse_preprocessor(p, i, parent);
-            i++;
-            continue;
-        }
-
-        if (str_eq(pt(p, i), "@")) {
-            parse_decorator_sequence(p, &i, b, parent);
-            continue;
-        }
-
-        /* CXXE custom decorator declaration: return_type @name(...) -> func(...) { ... } */
-        {
-            size_t custom_end = SIZE_MAX;
-            if (looks_like_custom_decorator_decl(p, i, b, parent, &custom_end)) {
-                if (parse_custom_decorator_decl(p, i, custom_end, parent)) {
-                    i = custom_end + 1;
-                    continue;
-                }
+/* `template <...>` prefixes exactly one declaration: that declaration is
+   parsed as a child so its members, properties and parameters are visible. */
+static size_t parse_template(Parser *p, size_t a, size_t b, int64_t parent, ClassScope *cls) {
+    size_t close = tok_template_close(&p->ir->tokens, a + 1, b), decl, before;
+    int64_t n;
+    if (close == TOK_NONE || close >= b) return TOK_NONE;
+    decl = close + 1;
+    /* constraint: template <class T> requires Expr<T> decl */
+    if (str_eq(pt(p, decl), "requires")) {
+        size_t j = decl + 1;
+        for (;;) {
+            if (str_eq(pt(p, j), "requires")) {
+                j++;
+                if (str_eq(pt(p, j), "(")) j = find_matching(p, j, b + 1) + 1;
+                if (str_eq(pt(p, j), "{")) j = find_matching(p, j, b + 1) + 1;
+            } else if (str_eq(pt(p, j), "(")) j = find_matching(p, j, b + 1) + 1;
+            else {
+                size_t lt;
+                while (j + 1 < b && str_eq(pt(p, j + 1), "::")) j += 2;
+                lt = tok_template_close(&p->ir->tokens, j + 1, b);
+                j = lt != TOK_NONE ? lt + 1 : j + 1;
+                while (j + 1 < b && str_eq(pt(p, j), "::")) j += 2;
             }
+            if (j < b && (str_eq(pt(p, j), "&&") || str_eq(pt(p, j), "||"))) { j++; continue; }
+            break;
         }
-
-        if (str_eq(pt(p, i), "[[")) {
-            parse_attributes(p, i, b, parent);
-            i++;
-            continue;
-        }
-
-        if (str_eq(pt(p, i), "template")) {
-            size_t j = (i + 1 <= b) ? find_template_close_cpp(p, i + 1, b + 1) : SIZE_MAX;
-            if (j != SIZE_MAX && j < b) {
-                /* The template header only prefixes one declaration: delimit
-                   exactly that declaration and parse it like any other item,
-                   so functions, classes and properties inside templates are
-                   visible to the CXXE passes (named arguments, properties...). */
-                size_t e = find_decl_end(p, j + 1, b);
-                int64_t n = ir_add_node(p->ir, N_TEMPLATE, i, e, parent);
-                ir_add_child(p->ir, parent, n);
-                parse_region_items(p, j + 1, e, n, class_context, class_name);
-                i = e + 1;
-                continue;
-            }
-        }
-
-        if (str_eq(pt(p, i), "namespace")) {
-            size_t name_i = (i + 1 <= b && is_identifier(p, i + 1)) ? i + 1 : SIZE_MAX;
-            size_t brace = i + 1;
-            while (brace <= b && !str_eq(pt(p, brace), "{")) brace++;
-            if (brace <= b) {
-                size_t close = find_matching(p, brace, b + 1);
-                int64_t n = ir_add_node(p->ir, N_NAMESPACE, i, close <= b ? close : b, parent);
-                if (name_i != SIZE_MAX) {
-                    node_set_name(p->ir, n, pt(p, name_i));
-                    node_set_qualified_scope(p, n, pt(p, name_i));
-                    scope_push(p, pt(p, name_i));
-                }
-                node_set_value_range(p, n, i, close <= b ? close : b);
-                ir_add_child(p->ir, parent, n);
-                if (close > brace) parse_region_items(p, brace + 1, close - 1, n, 0, NULL);
-                if (name_i != SIZE_MAX) scope_pop(p);
-                i = (close <= b ? close + 1 : b + 1);
-                continue;
-            }
-        }
-
-        if (str_eq(pt(p, i), "class") || str_eq(pt(p, i), "struct") || str_eq(pt(p, i), "union")) {
-            NodeKind k = str_eq(pt(p, i), "class") ? N_CLASS : (str_eq(pt(p, i), "struct") ? N_STRUCT : N_UNION);
-            size_t e = find_stmt_end(p, i, b + 1);
-            size_t brace = i;
-            while (brace <= b && !str_eq(pt(p, brace), "{")) brace++;
-            if (brace <= b) {
-                size_t close = find_matching(p, brace, b + 1);
-                parse_class(p, i, close <= b ? close : e, parent, k);
-                /* parse_class consumes and applies pending decorators itself. */
-                i = (close <= b ? close + 1 : e + 1);
-                continue;
-            }
-        }
-
-        if (str_eq(pt(p, i), "enum")) {
-            size_t e = find_stmt_end(p, i, b + 1);
-            {
-                size_t before = p->ir->node_count;
-                parse_enum(p, i, e, parent);
-                if (p->ir->node_count > before) parser_apply_pending(p, (int64_t)before);
-            }
-            i = e + 1;
-            continue;
-        }
-
-        if (str_eq(pt(p, i), "typedef")) {
-            size_t e = find_stmt_end(p, i, b + 1);
-            int64_t n = ir_add_node(p->ir, N_TYPEDEF, i, e, parent);
-            infer_decl_name_type(p, i, e, n);
-            ir_add_child(p->ir, parent, n);
-            parser_apply_pending(p, n);
-            i = e + 1;
-            continue;
-        }
-
-        if (str_eq(pt(p, i), "using")) {
-            size_t e = find_stmt_end(p, i, b + 1);
-            NodeKind k = N_USING_DECL;
-            size_t j;
-            for (j = i + 1; j <= e; ++j) if (str_eq(pt(p, j), "namespace")) k = N_USING_DIRECTIVE;
-            int64_t n = ir_add_node(p->ir, k, i, e, parent);
-            if (i + 1 <= e && is_identifier(p, i + 1)) node_set_name(p->ir, n, pt(p, i + 1));
-            node_set_value_range(p, n, i, e);
-            ir_add_child(p->ir, parent, n);
-            parser_apply_pending(p, n);
-            i = e + 1;
-            continue;
-        }
-
-        if (str_eq(pt(p, i), "concept")) {
-            size_t e = find_stmt_end(p, i, b + 1);
-            int64_t n = ir_add_node(p->ir, N_CONCEPT, i, e, parent);
-            if (i + 1 <= e && is_identifier(p, i + 1)) node_set_name(p->ir, n, pt(p, i + 1));
-            node_set_value_range(p, n, i, e);
-            ir_add_child(p->ir, parent, n);
-            parser_apply_pending(p, n);
-            i = e + 1;
-            continue;
-        }
-
-        if (str_eq(pt(p, i), "friend")) {
-            size_t e = find_stmt_end(p, i, b + 1);
-            int64_t n = ir_add_node(p->ir, N_FRIEND, i, e, parent);
-            node_set_value_range(p, n, i, e);
-            ir_add_child(p->ir, parent, n);
-            parser_apply_pending(p, n);
-            i = e + 1;
-            continue;
-        }
-
-        /* Find a top-level (' in this declaration/statement. */
-        {
-            size_t e = find_stmt_end(p, i, b + 1);
-            size_t open = find_top_call_paren(p, i, e);
-            if (open != SIZE_MAX) {
-                /* A function definition/declaration is recognizable by { or ; after ). */
-                size_t close = find_matching(p, open, e + 1);
-                size_t after = close < e ? close + 1 : close;
-                int functionish = 0;
-                if (after <= e && (str_eq(pt(p, after), "{") || str_eq(pt(p, after), ";") || str_eq(pt(p, after), "const") || str_eq(pt(p, after), "noexcept") || str_eq(pt(p, after), "->") || str_eq(pt(p, after), "override") || str_eq(pt(p, after), "final"))) functionish = 1;
-                if (functionish) {
-                    int64_t fn_id = -1;
-                    size_t function_end = e;
-                    /* find_stmt_end() deliberately stops at the first top-level
-                       semicolon, which is not enough for a function body.  Extend
-                       the parser range to the matching closing brace so CXXE-only
-                       statements (such as match) inside the function are seen. */
-                    if (after <= e && str_eq(pt(p, after), "{")) {
-                        size_t body_close = find_matching(p, after, b + 1);
-                        if (body_close <= b) function_end = body_close;
-                    }
-                    if (parse_function_like(p, i, function_end, parent, class_name, open, &fn_id)) {
-                        if (fn_id >= 0) parser_apply_pending(p, fn_id);
-                        if (fn_id >= 0) i = (size_t)p->ir->nodes[fn_id].last_tok + 1;
-                        else i = function_end + 1;
-                        continue;
-                    }
-                }
-            }
-
-            /* Control statements / blocks. */
-            if (str_eq(pt(p, i), "if") || str_eq(pt(p, i), "for") || str_eq(pt(p, i), "while") || str_eq(pt(p, i), "switch") || str_eq(pt(p, i), "catch")) {
-                size_t open = i + 1;
-                while (open <= e && !str_eq(pt(p, open), "(")) open++;
-                if (open <= e) {
-                    size_t c = find_matching(p, open, e + 1);
-                    size_t body = c + 1;
-                    if (body <= e && str_eq(pt(p, body), "{")) {
-                        size_t bc = find_matching(p, body, e + 1);
-                        NodeKind sk = str_eq(pt(p, i), "if") ? N_IF_STMT : str_eq(pt(p, i), "for") ? N_FOR_STMT : str_eq(pt(p, i), "while") ? N_WHILE_STMT : str_eq(pt(p, i), "switch") ? N_SWITCH_STMT : N_CATCH;
-                        int64_t n = ir_add_node(p->ir, sk, i, bc <= e ? bc : e, parent);
-                        node_set_value_range(p, n, i, bc <= e ? bc : e);
-                        ir_add_child(p->ir, parent, n);
-                        if (bc > body) parse_region_items(p, body + 1, bc - 1, n, 0, NULL);
-                        i = (bc <= e ? bc + 1 : e + 1);
-                        continue;
-                    }
-                }
-            }
-
-            /* Generic declaration / expression. */
-            if (looks_like_var_decl(p, i, e)) {
-                int64_t n = ir_add_node(p->ir, decl_kind_for_context(class_context), i, e, parent);
-                infer_decl_name_type(p, i, e, n);
-                ir_add_child(p->ir, parent, n);
-                parser_apply_pending(p, n);
-                if (looks_like_assignment(p, i, e, NULL)) {
-                    int64_t a = ir_add_node(p->ir, N_VAR_ASSIGN, i, e, n);
-                    node_set_value_range(p, a, i, e);
-                    ir_add_child(p->ir, n, a);
-                }
-            } else {
-                size_t before = p->ir->node_count;
-                parse_simple_statement(p, i, e, parent);
-                if (p->ir->node_count > before) parser_apply_pending(p, (int64_t)before);
-            }
-            i = e + 1;
-        }
+        if (j > b) return TOK_NONE;
+        decl = j;
     }
+    n = ir_add_node(p->ir, N_TEMPLATE, a, b, parent);
+    ir_add_child(p->ir, parent, n);
+    before = p->i;
+    p->i = TOK_NONE;
+    {
+        /* One item only: parse_items stops after the first when p->i asks so. */
+        size_t end;
+        p->i = decl;
+        parse_items(p, decl, b, n, cls);
+        end = p->i;
+        p->i = before;
+        p->ir->nodes[n].last_tok = end;
+        return end;
+    }
+}
+
+static size_t parse_namespace(Parser *p, size_t a, size_t b, int64_t parent) {
+    size_t i = a + 1, brace, close, pushed = 0;
+    int64_t n;
+    while (i <= b && !str_eq(pt(p, i), "{") && !str_eq(pt(p, i), ";") && !str_eq(pt(p, i), "=")) i++;
+    if (!str_eq(pt(p, i), "{")) { /* namespace alias */
+        size_t e = find_stmt_end(p, a, b + 1);
+        n = add_range_node(p, N_NAMESPACE_ALIAS, a, e, parent);
+        if (is_identifier(p, a + 1)) node_set_name(p->ir, n, pt(p, a + 1));
+        return e;
+    }
+    brace = i;
+    close = find_matching(p, brace, b + 1);
+    n = add_range_node(p, N_NAMESPACE, a, close, parent);
+    for (i = a + 1; i < brace; ++i) {
+        if (!is_identifier(p, i)) {
+            if (str_eq(pt(p, i), "[")) i = find_matching(p, i, brace);
+            continue;
+        }
+        node_set_name(p->ir, n, pt(p, i));
+        node_set_qualified_scope(p, n, pt(p, i));
+        scope_push(p, pt(p, i));
+        pushed++;
+    }
+    if (close > brace + 1) parse_items(p, brace + 1, close - 1, n, NULL);
+    while (pushed--) scope_pop(p);
+    return close;
+}
+
+static size_t parse_named_statement(Parser *p, NodeKind kind, size_t a, size_t b, int64_t parent) {
+    size_t e = find_stmt_end(p, a, b + 1);
+    int64_t n = add_range_node(p, kind, a, e, parent);
+    if (kind == N_TYPEDEF) infer_decl_name_type(p, a, e, n);
+    else if (is_identifier(p, a + 1)) node_set_name(p->ir, n, pt(p, a + 1));
+    if (kind == N_USING_DECL && str_eq(pt(p, a + 2), "=") && a + 3 <= e)
+        node_set_type_range(p, n, a + 3, str_eq(pt(p, e), ";") ? e - 1 : e);
+    parser_apply_pending(p, n);
+    return e;
+}
+
+/* A macro invocation used as a declaration: NAME(...) without `;`. */
+static size_t macro_invocation_end(Parser *p, size_t a, size_t b) {
+    size_t close;
+    if (!is_identifier(p, a) || !str_eq(pt(p, a + 1), "(")) return TOK_NONE;
+    close = find_matching(p, a + 1, b + 1);
+    if (close >= b || str_eq(pt(p, close + 1), ";")) return TOK_NONE;
+    return p->ir->tokens.v[close + 1].line > p->ir->tokens.v[close].line ? close : TOK_NONE;
+}
+
+/* A macro alone on its line in front of a declaration: BEGIN_NAMESPACE */
+static int is_standalone_macro(Parser *p, size_t i, size_t b) {
+    static const char *const starts[] = { "namespace", "template", "class", "struct", "union", "enum", "using", "typedef", "extern", "static",
+        "inline", "constexpr", "virtual", "explicit", "friend", "public", "private", "protected", "@", NULL };
+    const TokenVec *tv = &p->ir->tokens;
+    return is_identifier(p, i) && i < b && tv->v[i + 1].line > tv->v[i].line && (tok_is_any(tv, i + 1, starts) || pk(p, i + 1) == TK_PP);
+}
+
+/* Parses the declaration at i and returns its last token (always >= i). */
+static size_t parse_item(Parser *p, size_t i, size_t b, int64_t parent, ClassScope *cls) {
+    const char *t = pt(p, i);
+    size_t e;
+
+    if (pk(p, i) == TK_PP) { parse_preprocessor(p, i, parent); return i; }
+    if (str_eq(t, ";") || is_standalone_macro(p, i, b)) return i;
+
+    if (cls && (str_eq(t, "public") || str_eq(t, "protected") || str_eq(t, "private"))) {
+        cls->access = str_eq(t, "public") ? NF_ACCESS_PUBLIC : str_eq(t, "protected") ? NF_ACCESS_PROTECTED : NF_ACCESS_PRIVATE;
+        while (i < b && !str_eq(pt(p, i), ":")) i++;
+        return i;
+    }
+    if (str_eq(t, "[") && str_eq(pt(p, i + 1), "[")) {
+        e = find_matching(p, i, b + 1);
+        parse_attributes(p, i, e, parent);
+        return e;
+    }
+    if (str_eq(t, "template") && str_eq(pt(p, i + 1), "<")) {
+        e = parse_template(p, i, b, parent, cls);
+        if (e != TOK_NONE) return e;
+    }
+    if (!cls && (str_eq(t, "namespace") || (str_eq(t, "inline") && str_eq(pt(p, i + 1), "namespace"))))
+        return parse_namespace(p, str_eq(t, "inline") ? i + 1 : i, b, parent);
+    if (str_eq(t, "extern") && pk(p, i + 1) == TK_STRING && str_eq(pt(p, i + 2), "{")) {
+        int64_t n;
+        e = find_matching(p, i + 2, b + 1);
+        n = ir_add_node(p->ir, N_LINKAGE_SPEC, i, e, parent);
+        ir_add_child(p->ir, parent, n);
+        if (e > i + 3) parse_items(p, i + 3, e - 1, n, NULL);
+        return e;
+    }
+    if (str_eq(t, "export") && !str_eq(pt(p, i + 1), "{")) return i; /* prefix of the next item */
+    if (str_eq(t, "using")) {
+        NodeKind k = str_eq(pt(p, i + 1), "namespace") ? N_USING_DIRECTIVE : N_USING_DECL;
+        return parse_named_statement(p, k, i, b, parent);
+    }
+    if (str_eq(t, "typedef")) return parse_named_statement(p, N_TYPEDEF, i, b, parent);
+    if (str_eq(t, "concept")) return parse_named_statement(p, N_CONCEPT, i, b, parent);
+    if (str_eq(t, "friend")) {
+        int64_t n = ir_add_node(p->ir, N_FRIEND, i, i, parent);
+        ir_add_child(p->ir, parent, n);
+        e = parse_function(p, i + 1, b, n, NULL);
+        if (e == TOK_NONE) e = find_stmt_end(p, i, b + 1);
+        p->ir->nodes[n].last_tok = e;
+        return e;
+    }
+    if (cls && str_eq(t, "property") && (e = parse_property(p, i, b, cls)) != TOK_NONE) return e;
+    if ((str_eq(t, "class") || str_eq(t, "struct") || str_eq(t, "union")) &&
+        (e = parse_class(p, i, b, parent, cls)) != TOK_NONE) return e;
+    if (str_eq(t, "enum") && (e = parse_enum(p, i, b, parent, cls)) != TOK_NONE) return e;
+
+    if ((e = parse_custom_decorator_decl(p, i, b, parent)) != TOK_NONE) return e;
+    if ((e = parse_function(p, i, b, parent, cls)) != TOK_NONE) return e;
+    if ((e = macro_invocation_end(p, i, b)) != TOK_NONE) return e;
+
+    e = find_stmt_end(p, i, b + 1);
+    if (str_eq(t, "static_assert") || str_eq(t, "@")) {
+        int64_t n = add_range_node(p, N_EXPR, i, e, parent);
+        add_expr_nodes(p, n, i, e);
+    } else parse_variable(p, i, e, parent, cls);
+    return e < i ? i : e;
+}
+
+/* Declarations of a..b. When p->i == a on entry (template header), only the
+   first declaration is parsed and p->i receives its last token. */
+void parse_items(Parser *p, size_t a, size_t b, int64_t parent, ClassScope *cls) {
+    size_t i = a;
+    int single = p->i == a;
+    p->i = TOK_NONE;
+    while (i <= b) {
+        size_t e, pending = p->pending_decorator_n;
+        int prefix = pk(p, i) == TK_PP || str_eq(pt(p, i), "[") || str_eq(pt(p, i), "export");
+        if (str_eq(pt(p, i), "@")) { parse_decorator_sequence(p, &i, b); continue; }
+        e = parse_item(p, i, b, parent, cls);
+        if (single && !prefix) { p->i = e; return; }
+        /* A decorator only applies to the declaration right after it. */
+        if (pending && p->pending_decorator_n && !prefix && !str_eq(pt(p, i), ";") &&
+            !(cls && str_eq(pt(p, e), ":")))
+            ir_die_at(p->ir, p->ir->nodes[p->pending_decorators[0]].first_tok, "decorator '%s' cannot be applied to this declaration",
+                      p->ir->nodes[p->pending_decorators[0]].name);
+        i = e + 1;
+    }
+    if (single) p->i = b;
 }
 
 void parse_source(IR *ir) {
     Parser p;
-    int64_t root;
     memset(&p, 0, sizeof(p));
     p.ir = ir;
     p.end = ir->tokens.n ? ir->tokens.n - 1 : 0;
+    p.i = TOK_NONE;
     /* The driver may pre-seed the tree with declarations imported from
        headers under an existing root; parse into it. */
-    if (ir->node_count && ir->nodes[0].kind == N_TRANSLATION_UNIT) root = 0;
-    else root = ir_add_node(ir, N_TRANSLATION_UNIT, 0, p.end, -1);
-    p.root = root;
-    parse_region_items(&p, 0, p.end ? p.end - 1 : 0, root, 0, NULL);
+    if (ir->node_count && ir->nodes[0].kind == N_TRANSLATION_UNIT) p.root = 0;
+    else p.root = ir_add_node(ir, N_TRANSLATION_UNIT, 0, p.end, -1);
+    if (p.end) parse_items(&p, 0, p.end - 1, p.root, NULL);
     while (p.scope_n) scope_pop(&p);
     free(p.pending_decorators);
     free(p.scope);
