@@ -229,26 +229,28 @@ static char *include_spelling(const char *directive) {
     return xstrndup0(a + 1, (size_t)(b - a - 1));
 }
 
-/* Translates every .hppe reachable from `u` into out_dir (same spelling,
-   .hpp extension) so the generated C++ compiles like a CMake build. */
+/* Translates every .hppe and .he reachable from `u` into out_dir (same
+   spelling, .hpp or .h extension) so the generated C++ compiles like a CMake build. */
 static void generate_headers(LsServer *s, const IR *ir, const char *current, const char *out_dir, int depth) {
     size_t i, n;
     const char *const *dirs = server_include_dirs(s, &n);
     if (depth > 16) return;
     for (i = 0; i < ir->node_count; ++i) {
         const IRNode *nd = &ir->nodes[i];
-        char *resolved, *spell, *out_path;
+        char *resolved, *spell, *name, *out_path;
         Str p;
-        size_t sl;
-        if (nd->kind != N_INCLUDE || !nd->value || (nd->flags & NF_EXTERNAL_DECL) || !strstr(nd->value, ".hppe")) continue;
+        if (nd->kind != N_INCLUDE || !nd->value || (nd->flags & NF_EXTERNAL_DECL)) continue;
         resolved = cxxe_resolve_include(current, nd->value, dirs, n);
         spell = include_spelling(nd->value);
-        if (!resolved || !spell) { free(resolved); free(spell); continue; }
+        name = resolved && spell ? generated_name0(resolved) : NULL;
+        if (!name) { free(resolved); free(spell); continue; } /* plain header */
+        free(name);
+        name = generated_name0(spell);
         str_init(&p);
         str_put(&p, out_dir);
         str_ch(&p, '/');
-        sl = strlen(spell);
-        str_putn(&p, spell, sl - 1); /* .hppe -> .hpp */
+        str_put(&p, name ? name : spell);
+        free(name);
         out_path = str_take(&p);
         {
             LsDocument *open = server_doc_by_path(s, resolved);
@@ -347,8 +349,13 @@ void cpp_check_document(LsServer *s, LsDocument *d) {
     str_put(&cmd, " -I"); put_quoted(&cmd, rt_dir);
     {
         char *doc_dir = path_parent(d->unit.path);
-        str_put(&cmd, " -I"); put_quoted(&cmd, doc_dir);
+        str_put(&cmd, " -iquote "); put_quoted(&cmd, doc_dir);
         free(doc_dir);
+    }
+    for (i = 0; i < d->unit.ir.included_n; ++i) { /* plain headers next to a translated one */
+        char *header_dir = path_parent(d->unit.ir.included[i]);
+        str_put(&cmd, " -iquote "); put_quoted(&cmd, header_dir);
+        free(header_dir);
     }
     dirs = server_include_dirs(s, &n);
     for (i = 0; i < n; ++i) { str_put(&cmd, " -I"); put_quoted(&cmd, dirs[i]); }
