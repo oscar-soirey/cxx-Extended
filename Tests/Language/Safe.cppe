@@ -1,0 +1,191 @@
+// safe and unsafe: checks at run time, and code the checks must accept.
+#include "check.hpp"
+#include <algorithm>
+#include <array>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+struct Node { int value = 1; std::unique_ptr<Node> next; std::vector<int> items{1, 2, 3}; };
+
+safe int element(const std::vector<int>& v, int i) { return v[i]; }
+safe int through(const Node* node) { return node->value; }
+safe int deref(const std::unique_ptr<int>& p) { return *p; }
+safe int last(std::vector<int>& v) { v.pop_back(); return v.back(); }
+safe int last_of(const std::vector<int>& v) { return v.back(); }
+safe int maybe(std::optional<int> o) { return *o + 1; }
+safe std::string_view first_word(std::string_view text) { return text.substr(0, text.find(' ')); }
+safe int& biggest(std::vector<int>& v) {
+    int& best = v[0];
+    for (int& x : v) if (x > best) return x;
+    return best;
+}
+
+safe int zeros() {
+    int a, table[3], *p;
+    struct Point { int x, y; } point;
+    CHECK(!p);
+    a += table[2] + point.y;
+    return a;
+}
+
+safe int arithmetic(const std::string& s, int n) {
+    std::array<int, 4> a = {1, 2, 3, 4};
+    int c_array[2] = {5, 6};
+    std::map<std::string, int> m;
+    m["x"] = 3;                     // a map adds the key
+    std::string text = "ab" + s;
+    text += "!";
+    auto k = n - 1;
+    k++;
+    --k;
+    return a[n] + c_array[k] + m["x"] + (int)text.size() - 1 * 2;
+}
+
+safe std::string moves(bool flag) {
+    std::string a = "a", b;
+    if (flag) b = std::move(a); else b = a;
+    a = "again";                    // usable once more
+    std::vector<std::string> list;
+    for (int i = 0; i < 2; ++i) {
+        std::string item = a;
+        list.push_back(std::move(item));
+    }
+    auto owner = std::make_unique<int>(4);
+    auto other = std::move(owner);
+    owner = std::make_unique<int>(5);
+    b += std::to_string(*owner + *other);
+    std::string c = "c";
+    while (true) {
+        if (b.size() > 3) { b += std::move(c); break; }
+        b += "-";
+    }
+    list.clear();
+    return b + a + std::to_string(list.size());
+}
+
+safe int borrows() {
+    std::vector<int> v = {3, 1, 2};
+    int& first = v[0];
+    first = 9;
+    v[1] = 5;                       // does not move the elements
+    int sum = first;
+    v.push_back(4);                 // `first` is not used any more
+    for (int& x : v) x += 1;
+    std::sort(v.begin(), v.end());
+    auto total = [&v] { int t = 0; for (int x : v) t += x; return t; };
+    sum += total();
+    const int* p = &v[0];
+    if (v.size() > 100) { v.clear(); p = nullptr; }
+    sum += *p;
+    Node node;
+    auto& items = node.items;
+    items.push_back(4);
+    node.value = 2;
+    int& item = node.items[0];
+    node.value = 3;                 // another member
+    return sum + item + (int)items.size();
+}
+
+struct Moved {
+    std::string name;
+    std::vector<int*> links;
+    safe Moved(Moved&& other) : name(std::move(other.name)), links(std::move(other.links)) {}
+    Moved() = default;
+};
+// pointers copied out of a container do not depend on it
+safe int stack_of_pointers(Node& root) {
+    std::vector<Node*> stack;
+    stack.push_back(&root);
+    int total = 0;
+    while (!stack.empty()) {
+        Node* node = stack.back();
+        stack.pop_back();
+        total += node->value;
+        if (node->next) stack.push_back(node->next.get());
+    }
+    std::map<std::string, int> seen;
+    if (auto it = seen.find("x"); it == seen.end()) seen.emplace("x", 1);
+    std::string text = "a,b";
+    std::size_t at = text.find(',');
+    text += "c";
+    return total + (int)at + (int)seen.size();
+}
+
+int mixed(std::vector<int>& v) {
+    static int numbers[2] = {2, 3};
+    int* raw = numbers;             // ordinary C++
+    int result = 0;
+    safe {
+        result = v[1];
+        unsafe { result += *(raw + 0); }
+    }
+    return result;
+}
+
+safe class Buffer {
+    std::vector<int> data;
+    int count;
+    int* cursor;
+public:
+    Buffer() : data(4) {}
+    int get(int i) const { return data[i]; }
+    int size() const { return count; }
+    bool empty() const { return !cursor; }
+    unsafe int raw(int i) const { return *(data.data() + i); }
+    int level = 1;
+    property level { get { return data[level]; } set { level = value; } }
+};
+
+safe namespace bounded { int at(const std::vector<int>& v, std::size_t i) { return v[i]; } }
+template <class T> safe T pick(const std::vector<T>& v, int i) { return v[i]; }
+void @twice() -> func(...) { func(...); func(...); }
+int calls = 0;
+@twice safe void counted(int n) { calls += n; }
+
+struct safe_t { int x; };
+struct unsafe { int x; };           // still usable as names
+unsafe make_unsafe() { unsafe u{4}; return u; }
+
+int main() {
+    std::vector<int> v = {1, 2, 3}, none;
+    CHECK(element(v, 2) == 3);
+    CHECK_THROWS(stde::SafetyError, element(v, 3));
+    CHECK_THROWS(stde::SafetyError, element(v, -1));
+    try { element(v, 7); } catch (const stde::SafetyError& e) {
+        std::string what = e.what();
+        CHECK(what.find("index 7 is out of range (size 3)") != std::string::npos && what.find("Safe.cppe:14") != std::string::npos);
+    }
+    Node node;
+    CHECK(through(&node) == 1 && deref(std::make_unique<int>(5)) == 5 && maybe(4) == 5);
+    CHECK_THROWS(stde::SafetyError, through(nullptr));
+    CHECK_THROWS(stde::SafetyError, deref(nullptr));
+    CHECK_THROWS(stde::SafetyError, maybe({}));
+    CHECK_THROWS(stde::SafetyError, last_of(none));
+    CHECK_THROWS(stde::SafetyError, last(none));
+    CHECK(first_word("ab cd") == "ab" && biggest(v) == 2 && zeros() == 0 && arithmetic("cd", 1) == 2 + 5 + 3 + 5 - 2);
+    CHECK_THROWS(stde::SafetyError, arithmetic("", 4));
+    CHECK(moves(true) == "a9--cagain0" && moves(false) == "a9--cagain0");
+    CHECK(borrows() == 9 + (10 + 6 + 3 + 5) + 3 + 1 + 4);
+    Node second;
+    second.next = std::make_unique<Node>();
+    CHECK(stack_of_pointers(second) == 2 + 1 + 1);
+    CHECK(mixed(v) == 4);
+    CHECK_THROWS(stde::SafetyError, mixed(none));
+    Buffer buffer;
+    CHECK(buffer.size() == 0 && buffer.empty() && buffer.get(3) == 0 && buffer.raw(1) == 0);
+    CHECK_THROWS(stde::SafetyError, buffer.get(4));
+    buffer.level = 9;
+    CHECK_THROWS(stde::SafetyError, (int)buffer.level);
+    CHECK_THROWS(stde::SafetyError, bounded::at(v, 3));
+    CHECK_THROWS(stde::SafetyError, pick(v, 5));
+    counted(2);
+    CHECK(calls == 4 && make_unsafe().x == 4);
+    int safe = 3;
+    safe = safe + 1;
+    CHECK(safe == 4);
+    return 0;
+}
