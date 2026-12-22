@@ -178,7 +178,7 @@ static int parse_defer(Parser *p, int64_t parent, size_t i, size_t b) {
         last = end - 1;
         /* `defer x;` declares a variable: a deferred statement does something. */
         for (j = first; j <= last; ++j)
-            if (tok_is(tv, j, "(") || tok_is_assign_op(tv, j) || tok_is(tv, j, "++") || tok_is(tv, j, "--") || tok_is(tv, j, "delete")) break;
+            if (tok_is(tv, j, "(") || tok_is_assign_op(tv, j) || tok_is(tv, j, "++") || tok_is(tv, j, "--") || tok_is(tv, j, "delete") || tok_is(tv, j, "<<")) break;
         if (j > last) return 0;
     }
     n = ir_add_node(p->ir, N_DEFER_STMT, i, end, parent);
