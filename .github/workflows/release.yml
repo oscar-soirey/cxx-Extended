@@ -35,7 +35,7 @@ jobs:
           cmake --build build-ls --config Release --parallel
           cmake --install build-ls --config Release --prefix cxxe-${{ matrix.platform }}
           cp README.md cxxe-${{ matrix.platform }}/
-          if [ -f LICENSE ]; then cp LICENSE cxxe-${{ matrix.platform }}/; fi
+          cp LICENSE cxxe-${{ matrix.platform }}/
           cp -r skills cxxe-${{ matrix.platform }}/
       - name: Test
         shell: bash
