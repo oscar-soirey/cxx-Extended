@@ -7,7 +7,7 @@ language server. The server is built on the compiler's own modules, so its diagn
 ## Features
 
 - **Highlighting**: the full C++ grammar of VS Code plus CXXE syntax (`@decorators`, `property` / `get` / `set`,
-  `match`, `dynamic`, `-> func`), and semantic highlighting (properties, parameters, named-argument labels,
+  `match`, `defer`, `dynamic`, `$"{interpolated}"` strings, `?->`, `??`), and semantic highlighting (properties, parameters, named-argument labels,
   locals, types, decorators).
 - **Diagnostics while typing**: CXXE errors at the right `line:column` (unknown named argument, invalid
   decorator, property without setter, unbalanced brackets...).
@@ -15,15 +15,15 @@ language server. The server is built on the compiler's own modules, so its diagn
   errors are shown in the `.cppe` file, thanks to the `#line` directives emitted by `cxxe`.
 - **Completion**: members after `.` / `->` (properties, fields, methods, inherited members), `Type::` and
   `namespace::`, `name=` labels for named arguments (only parameters not passed yet), the real decorators
-  after `@` (`@register`, `@exposed` and the custom decorators that are declared or included), locals,
-  keywords, `stde::` runtime functions, snippets (`property`, `decorator`, `register`, `match`...).
+  after `@` (`@register`, `@exposed`, `@serializable`... and the custom decorators that are declared or included), locals,
+  keywords, `stde::` runtime functions, snippets (`property`, `decorator`, `register`, `match`, `defer`...).
 - **Signature help**, following named arguments (`f(b=1, a=|)` highlights `a`).
 - **Navigation**: hover, go to definition (also across `.hppe` headers and on `#include`), find references,
   document highlights, outline, workspace symbols, clickable includes.
 - **Rename** across files; renaming a parameter also renames the `name=` labels at its call sites.
 - **Show Generated C++** (editor title button): live, read-only view of the C++ produced by `cxxe`.
-- **Run Current File** (`Ctrl+F5`): translates the file (and its sibling `.hppe` / `.cppe` without `main`),
-  compiles it with the runtime and runs it.
+- **Run Current File** (`Ctrl+F5`): builds the file with `cxxe build`, together with the `.cppe` files of its
+  folder that have no `main`, and runs it.
 - **Build Project (CMake)**: configures and builds a project using `CMake/CXXE.cmake`; errors are linked
   back to the `.cppe` sources.
 

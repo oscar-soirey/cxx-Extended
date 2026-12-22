@@ -2,7 +2,7 @@
   "name": "cxxe-vscode",
   "displayName": "C++Extended Language Support",
   "description": "C++Extended (.cppe/.hppe) support: full C++ highlighting plus CXXE syntax, live compiler diagnostics, C++ check of the generated code, completion (members, properties, named arguments, decorators), navigation, rename, outline, generated C++ preview, build and run.",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "publisher": "OscarSoirey",
   "license": "MIT",
   "icon": "./icon.png",
