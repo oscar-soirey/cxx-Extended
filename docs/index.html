@@ -157,10 +157,18 @@
 <a href="#installation">Installation</a>
 <a href="#programs">Programs</a>
 <a href="#translation">Translation</a>
+<a href="#migration">Migration</a>
 <a href="#options">Options</a>
 <a href="#runtime">Runtime</a>
 <a href="#cmake">CMake</a>
 <a href="#editors">Editors</a>
+<a class="chapter" href="#migrating-a-c-project">Migrating a C++ project</a>
+<a href="#in-short">In short</a>
+<a href="#step-by-step">Step by step</a>
+<a href="#mixing-c-and-cextended">Mixing C++ and C++Extended</a>
+<a href="#debugging-and-tools">Debugging and tools</a>
+<a href="#going-back">Going back</a>
+<a href="#other-build-systems">Other build systems</a>
 <a class="chapter" href="#language-reference">Language reference</a>
 <a href="#named-arguments">Named arguments</a>
 <a href="#properties">Properties</a>
@@ -169,6 +177,8 @@
 <a href="#dynamic">dynamic</a>
 <a href="#match">match</a>
 <a href="#null-safety">Null safety</a>
+<a href="#safe-code">Safe code</a>
+<a href="#tasks">Tasks</a>
 <a href="#custom-decorators">Custom decorators</a>
 <a href="#reflection">Reflection</a>
 <a href="#enums">Enums</a>
@@ -176,11 +186,29 @@
 <a href="#lifecycle-decorators">Lifecycle decorators</a>
 <a href="#headers">Headers</a>
 <a href="#notes">Notes</a>
+<a class="chapter" href="#specification">Specification</a>
+<a href="#specification-translation">Translation</a>
+<a href="#specification-named-arguments">Named arguments</a>
+<a href="#specification-properties">Properties</a>
+<a href="#specification-defer">defer</a>
+<a href="#specification-interpolated-strings">Interpolated strings</a>
+<a href="#specification-dynamic">dynamic</a>
+<a href="#specification-match">match</a>
+<a href="#specification-null-safety">Null safety</a>
+<a href="#specification-custom-decorators">Custom decorators</a>
+<a href="#specification-reflection">Reflection</a>
+<a href="#specification-enums">Enums</a>
+<a href="#specification-serialization">Serialization</a>
+<a href="#specification-safe-code">Safe code</a>
+<a href="#specification-tasks">Tasks</a>
 <a class="chapter" href="#standard-library">Standard library</a>
 <a href="#json">json</a>
 <a href="#text">text</a>
 <a href="#file">file</a>
 <a href="#event">event</a>
+<a href="#task">task</a>
+<a href="#channel">channel</a>
+<a href="#guarded">guarded</a>
 <a href="#ioutput">ioutput</a>
 <a href="#dynamic_list">dynamic_list</a>
 <a href="#stopwatch">stopwatch</a>
@@ -195,7 +223,7 @@
 
 <main>
   <h1 id="introduction">C++Extended (cxxe)</h1>
-  <p><strong>C++Extended</strong> is C++ with a few things it lacks: named arguments, properties, decorators, <code>defer</code>, pattern matching, null-safe access, string interpolation, reflection, JSON serialization.</p>
+  <p><strong>C++Extended</strong> is C++ with a few things it lacks: named arguments, properties, decorators, <code>defer</code>, pattern matching, null-safe access, string interpolation, reflection, JSON serialization, simple multithreading, and memory-safe code where you ask for it.</p>
   <p>Its compiler, <code>cxxe</code>, translates <code>.cppe</code> files to standard C++17, which any C++ compiler then builds. It is a superset: all your C++ code remains valid, and comes out unchanged. A project can adopt it one file at a time.</p>
 <pre><code class="language-cpp">class Player {
 public:
@@ -244,11 +272,17 @@ cxxe build main.cppe util.cpp -o game -- -O2 -lm</code></pre>
 cxxe check main.cppe player.cppe    # only report the errors</code></pre>
 <p><code>translate</code> does not translate the included <code>.hppe</code> headers: do it for each of them (<code>player.hppe</code> to <code>player.hpp</code>), or let <code>build</code> or CMake do it.</p>
 <p>Errors are written <code>file:line:column: error: message</code>. The exit code is 0, 1 for an error in the source, or 2 for a wrong command line.</p>
+<h2 id="migration">Migration</h2>
+<pre><code class="language-sh">cxxe migrate --dry-run src        # what can be done
+cxxe migrate src/player.cpp       # player.cppe
+cxxe migrate --headers include    # also the headers of the folder</code></pre>
+<p>Renames C++ files that cxxe gives back unchanged, and updates the <code>CMakeLists.txt</code> files that name them. See <a href="#migrating-a-c-project">Migrating a C++ project</a>.</p>
 <h2 id="options">Options</h2>
 <p>They come before the command.</p>
 <table>
 <tr><th>Option</th><th></th></tr>
 <tr><td><code>-I &lt;dir&gt;</code></td><td>include directory, repeatable</td></tr>
+<tr><td><code>-MF &lt;file&gt;</code></td><td>with <code>translate</code>: writes the headers used, for Make and Ninja</td></tr>
 <tr><td><code>-std=&lt;standard&gt;</code></td><td>C++ standard used by <code>build</code> and <code>run</code>: <code>c++17</code>, <code>c++20</code> (default), <code>c++23</code>…</td></tr>
 <tr><td><code>-h</code>, <code>--help</code></td><td></td></tr>
 <tr><td><code>-v</code>, <code>--version</code></td><td></td></tr>
@@ -260,18 +294,22 @@ cxxe translate main.cppe generated/main.cpp
 g++ -std=c++20 -Igenerated -I&lt;cxxe folder&gt;/stde generated/*.cpp -pthread -o program</code></pre>
 <p><code>runtime header &lt;file&gt;</code> and <code>runtime source &lt;file&gt;</code> write only one of them. The runtime needs C++17 and no other library. <code>-pthread</code> is for <code>&lt;ioutput&gt;</code>.</p>
 <h2 id="cmake">CMake</h2>
-<p><code>CMake/CXXE.cmake</code> adds functions that work like those of CMake, with <code>.cppe</code> and <code>.hppe</code> files:</p>
-<pre><code class="language-cmake">cmake_minimum_required(VERSION 3.24)
+<p><code>CMake/CXXE.cmake</code> lets the targets of a project contain <code>.cppe</code>, <code>.hppe</code> and <code>.he</code> files, with one line per target:</p>
+<pre><code class="language-cmake">cmake_minimum_required(VERSION 3.21)
 project(Game LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 
 list(APPEND CMAKE_MODULE_PATH "/path/to/cxxe/CMake")
 include(CXXE)
 
-cxxe_add_library(engine STATIC src/engine.cppe INCLUDE_DIRS include)
-cxxe_add_executable(game src/main.cppe src/util.cpp INCLUDE_DIRS include)
-target_link_libraries(game PRIVATE engine)</code></pre>
-<p>They translate the sources, and the headers found next to them and in <code>INCLUDE_DIRS</code>, only when a file changed. The result is an ordinary target for any compiler: GCC, Clang, Visual C++.</p>
+add_library(engine STATIC src/engine.cppe)
+target_include_directories(engine PUBLIC include)
+cxxe_enable(engine)
+
+add_executable(game src/main.cppe src/util.cpp)
+target_link_libraries(game PRIVATE engine)
+cxxe_enable(game)</code></pre>
+<p>The translation is part of the build, and only happens for files that changed or include a header that did. It works with any generator and compiler: GCC, Clang, Visual C++. <code>cxxe_add_executable</code> and <code>cxxe_add_library</code> create the target and enable it at once. To convert an existing project, see <a href="#migrating-a-c-project">Migrating a C++ project</a>.</p>
 <p>The compiler is the <code>cxxe</code> target when <code>Compiler/</code> is part of the build, then <code>CXXE_EXECUTABLE</code>, then the one next to the module or in the <code>PATH</code>. To download and build it with the project:</p>
 <pre><code class="language-cmake">include(FetchContent)
 FetchContent_Declare(cxxe GIT_REPOSITORY https://github.com/oscar-soirey/cxx-Extended GIT_TAG main SOURCE_SUBDIR Compiler)
@@ -285,9 +323,93 @@ include(CXXE)</code></pre>
 <p>The <a href="https://github.com/oscar-soirey/cxx-Extended/tree/main/Tools/Extensions/Vscode/Source">VS Code extension</a> gives highlighting, errors while typing, completion, navigation, renaming, a view of the generated C++, and a Run command. Install the <code>.vsix</code> file of a release with <code>code --install-extension cxxe-vscode-….vsix</code>.</p>
 <p>Other editors can use the <a href="#language-server">language server</a>, <code>cxxe-language-server</code>, through the Language Server Protocol.</p>
 
+<h1 id="migrating-a-c-project">Migrating a C++ project</h1>
+<p>C++Extended is a superset of C++, so there is nothing to rewrite: a project moves one file at a time, keeps building at each step, and can stop, or go back, at any moment. Files that have not moved are compiled exactly as before.</p>
+<h2 id="in-short">In short</h2>
+<pre><code class="language-sh">cxxe migrate src/player.cpp        # renames it to player.cppe and updates CMakeLists.txt</code></pre>
+<pre><code class="language-cmake">list(APPEND CMAKE_MODULE_PATH "/path/to/cxxe/CMake")   # once per project
+include(CXXE)
+
+add_executable(game src/main.cpp src/player.cppe)      # your target, as it was
+cxxe_enable(game)                                      # one line per target</code></pre>
+<p><code>player.cppe</code> can now use the whole language. That is all; the rest of this page explains the order to follow and the few traps.</p>
+<h2 id="step-by-step">Step by step</h2>
+<h3 id="1-prepare-the-build">1. Prepare the build</h3>
+<p><a href="#installation">Install cxxe</a>, then add the two lines above to the <code>CMakeLists.txt</code>, and <code>cxxe_enable(target)</code> after each target that will contain C++Extended files. A target without such files is not changed by it. Build and run your tests: nothing should be different.</p>
+<p>To avoid an installation on each machine, let CMake download and build cxxe with the project: see <a href="#cmake">CMake</a>.</p>
+<p>Without CMake, see <a href="#other-build-systems">other build systems</a>.</p>
+<h3 id="2-see-what-can-move">2. See what can move</h3>
+<pre><code class="language-sh">cxxe -I include migrate --dry-run src</code></pre>
+<p>For each file, cxxe checks that it would give it back byte for byte. If so, the renamed file is compiled exactly like the original. Nothing is written with <code>--dry-run</code>.</p>
+<p>A file that is refused is reported with the line that has another meaning in C++Extended. In practice it is a call <code>f(x = 1)</code> that assigns a variable <code>x</code> while <code>f</code> also has a parameter called <code>x</code>: write <code>f((x = 1))</code>.</p>
+<h3 id="3-move-one-source-file">3. Move one source file</h3>
+<pre><code class="language-sh">cxxe -I include migrate src/player.cpp</code></pre>
+<p>The file becomes <code>src/player.cppe</code>, and the <code>CMakeLists.txt</code> files that name it are updated. (<code>cxxe_enable</code> also accepts the old name, for the lists that are computed.) Use <code>git mv</code> afterwards or let Git detect the renaming: the content is identical.</p>
+<p>Choose a file where the language helps and that few people are editing: one with many getters, a <code>switch</code> on types, manual clean-up, or a critical parser that deserves <code>safe</code>.</p>
+<h3 id="4-use-the-language-where-it-helps">4. Use the language where it helps</h3>
+<p>Change the code little by little; the old and the new styles mix freely.</p>
+<table>
+<tr><th>Before</th><th>After</th></tr>
+<tr><td><code>if (p) p-&gt;update();</code></td><td><code>p?-&gt;update();</code></td></tr>
+<tr><td><code>p ? p-&gt;hp : 0</code></td><td><code>p?-&gt;hp ?? 0</code></td></tr>
+<tr><td><code>draw(10, 20, 0, 1, true);</code></td><td><code>draw(10, 20, visible=true);</code></td></tr>
+<tr><td><code>std::to_string(a) + "/" + std::to_string(b)</code></td><td><code>$"{a}/{b}"</code></td></tr>
+<tr><td>a class only there to clean up</td><td><code>defer close(handle);</code></td></tr>
+<tr><td><code>if (auto* c = dynamic_cast&lt;Circle*&gt;(s)) … else if …</code></td><td><code>match s { Circle: …  Square: … }</code></td></tr>
+<tr><td><code>switch</code> to turn an enum into text</td><td><code>stde::enum_to_string(value)</code></td></tr>
+<tr><td>hand-written JSON</td><td><code>@serializable</code></td></tr>
+<tr><td><code>std::thread</code>, <code>join</code>, a vector of threads</td><td><code>spawn</code>, <code>parallel for</code></td></tr>
+<tr><td><code>std::lock_guard&lt;std::mutex&gt; l(m);</code> in a block</td><td><code>lock (m) { … }</code></td></tr>
+<tr><td>a function that reads untrusted data</td><td><code>safe</code> in front of it</td></tr>
+</table>
+<p><code>getX()</code> and <code>setX()</code> can become a property without touching their callers: keep the methods, and make them use it.</p>
+<h3 id="5-move-headers-when-you-need-to">5. Move headers when you need to</h3>
+<p>A <code>.cppe</code> file can include your <code>.h</code> and <code>.hpp</code> files as they are. A header only has to move if the header itself uses the language: a property in a class, a decorator shared by several files, a <code>safe</code> inline function.</p>
+<pre><code class="language-sh">cxxe -I include migrate include/game/player.hpp     # player.hppe</code></pre>
+<p><strong>No <code>#include</code> has to change.</strong> <code>#include "game/player.hpp"</code> finds the header generated from <code>player.hppe</code>, in C++ files as well as in C++Extended ones. <code>x.h</code> becomes <code>x.he</code>, and gives <code>x.h</code>.</p>
+<p>Each target that includes a migrated header needs <code>cxxe_enable</code>, or must link to a library that has it and exposes the header with <code>target_include_directories(… PUBLIC …)</code>. Libraries made only of headers (<code>INTERFACE</code>) work too.</p>
+<p>To move all the headers of a folder, use <code>cxxe migrate --headers include</code>.</p>
+<h3 id="6-make-critical-code-safe">6. Make critical code safe</h3>
+<pre><code class="language-cpp">safe int read_length(const std::vector&lt;unsigned char&gt;&amp; packet) {
+    return packet[0] * 256 + packet[1];     // checked: throws stde::SafetyError
+}</code></pre>
+<p>Start with functions that read files, the network or user input. The errors show what the function does that cannot be verified; put it in <code>unsafe { }</code> when you are sure of it. See <a href="#safe-code">safe code</a>.</p>
+<h2 id="mixing-c-and-cextended">Mixing C++ and C++Extended</h2>
+<ul>
+<li>C++ code calls C++Extended functions and classes normally: they are C++ once translated. Decorated functions keep their signature.</li>
+<li>For plain C++ files, a property is a pair of methods: <code>player.get_health()</code> and <code>player.set_health(5)</code>. <strong>Making a property from a public field that C++ files access directly bypasses the accessors in these files</strong>: <code>player.health = 5</code> still compiles there, and writes the variable. Move these files first, or make the variable private so that the compiler finds them.</li>
+<li>Named arguments use the names of the declaration in the header: renaming a parameter there now matters.</li>
+<li>A <code>.cpp</code> file that is included by another (<code>#include "part.cpp"</code>) should not be renamed.</li>
+<li>Precompiled headers and C++20 modules must remain in plain C++ files.</li>
+<li>Files containing Objective-C++ cannot be migrated: <code>@</code> has another meaning.</li>
+</ul>
+<h2 id="debugging-and-tools">Debugging and tools</h2>
+<ul>
+<li>Compiler errors, debuggers and <code>__LINE__</code> show the <code>.cppe</code> file.</li>
+<li>The generated C++ is in <code>cxxe-generated/&lt;target&gt;</code> in the build directory. <code>cxxe translate file.cppe -</code> prints it.</li>
+<li><code>clang-format</code> and <code>clang-tidy</code> do not know the new syntax: run them on the files that are still C++, or <code>clang-tidy</code> on the generated ones.</li>
+<li>On GitHub, a <code>.gitattributes</code> file makes <code>.cppe</code> files highlighted and counted as C++:</li>
+</ul>
+<pre><code class="language-text">*.cppe linguist-language=C++
+*.hppe linguist-language=C++
+*.he linguist-language=C++</code></pre>
+<h2 id="going-back">Going back</h2>
+<p>The generated C++ is standard, commented and formatted like your source. To leave C++Extended, for one file or for all:</p>
+<pre><code class="language-sh">cxxe -I include translate src/player.cppe src/player.cpp</code></pre>
+<p>If the file uses <code>dynamic</code>, reflection or another part of the runtime, also keep the two files written by <code>cxxe runtime export</code>, and the headers of <code>stde</code> it includes.</p>
+<h2 id="other-build-systems">Other build systems</h2>
+<p>The build must run two commands before the C++ compiler:</p>
+<pre><code class="language-sh">cxxe runtime export generated                               # once
+cxxe -I include -MF generated/player.d translate src/player.cppe generated/player.cpp</code></pre>
+<p>then compile <code>generated/*.cpp</code> with <code>-Igenerated -I&lt;cxxe&gt;/stde</code>, in C++17 or later. Headers are translated the same way, <code>player.hppe</code> to <code>player.hpp</code>, keeping their folders. <code>-MF</code> writes the headers used, in the format of Make and Ninja. For a small program, <code>cxxe build src/*.cppe src/*.cpp -o program</code> does everything.</p>
+<p>A <code>Makefile</code> rule:</p>
+<pre><code class="language-text">build/%.cpp: src/%.cppe
+	cxxe -I include -MF $@.d translate $&lt; $@
+-include $(wildcard build/*.d)</code></pre>
+
 <h1 id="language-reference">Language reference</h1>
 <p>Everything C++Extended adds to C++. All C++ code remains valid: a <code>.cppe</code> file that uses none of these features is translated to the same file, byte for byte.</p>
-<p>The examples leave out the standard <code>#include</code> lines they need (<code>&lt;iostream&gt;</code>, <code>&lt;string&gt;</code>…). They are compiled and run by the test suite.</p>
+<p>The examples leave out the standard <code>#include</code> lines they need (<code>&lt;iostream&gt;</code>, <code>&lt;string&gt;</code>…). They are compiled and run by the test suite. The <a href="#specification">specification</a> gives the exact behaviour of each construct.</p>
 <h2 id="named-arguments">Named arguments</h2>
 <p>Arguments can be passed by name, in any order, after the positional ones. Parameters that are left out take their default value.</p>
 <pre><code class="language-cpp">int volume(int width, int height = 2, int depth = 1) { return width * height * depth; }
@@ -478,6 +600,97 @@ int main() {
 <li><code>a ?? b</code> accepts pointers, <code>std::optional</code>, <code>dynamic</code> and <code>?-&gt;</code> chains. <code>b</code> is only computed when needed; it can be a <code>throw</code>.</li>
 <li><code>??</code> binds less tightly than <code>+</code> and more tightly than comparisons and <code>&lt;&lt;</code>.</li>
 </ul>
+<h2 id="safe-code">Safe code</h2>
+<p><code>safe</code> marks the code whose memory accesses must be verified, in the spirit of Rust. Everything else stays ordinary C++: you choose the critical parts.</p>
+<pre><code class="language-cpp">safe int read_length(const std::vector&lt;unsigned char&gt;&amp; packet) {   // a function
+    return packet[0] * 256 + packet[1];
+}
+
+safe class Inventory {                                             // a class
+    std::vector&lt;std::string&gt; items;
+    int capacity;                                                  // starts at 0
+public:
+    void add(std::string item) { items.push_back(std::move(item)); }
+    const std::string&amp; at(int i) const { return items[i]; }
+};
+
+int main() {
+    try { read_length({1}); }
+    catch (const stde::SafetyError&amp; e) { std::cout &lt;&lt; "rejected\n"; } // prints rejected
+
+    int table[3] = {1, 2, 3}, sum = 0;
+    safe {                                                         // a block
+        for (int i = 0; i &lt; 3; ++i) sum += table[i];
+        unsafe { sum += *(table + 1); }                            // the way out
+    }
+    std::cout &lt;&lt; sum &lt;&lt; "\n"; // prints 8
+}</code></pre>
+<p>Some mistakes are errors when the file is translated:</p>
+<pre><code class="language-cpp">safe std::string twice(std::string s) {
+    std::string a = std::move(s);
+    return a + s;           // 's' is used after being moved
+}</code></pre>
+<pre><code class="language-cpp">safe int first_after(std::vector&lt;int&gt;&amp; v) {
+    int&amp; first = v[0];
+    v.push_back(1);         // may move the elements
+    return first;           // 'first' may be invalid
+}</code></pre>
+<ul>
+<li>use of a variable after <code>std::move</code>, in any branch or loop turn that can reach it;</li>
+<li>use of a reference, pointer, iterator, <code>string_view</code> or lambda whose object was modified, moved or destroyed; a container modified inside its range-for;</li>
+<li>returning or storing a reference to a local variable;</li>
+<li>a variable modified by several threads without a lock (<a href="#tasks">tasks</a>);</li>
+<li><code>new</code>, <code>delete</code>, <code>malloc</code>, <code>memcpy</code>…, casts to pointers, <code>reinterpret_cast</code>, <code>const_cast</code>, <code>goto</code>, <code>union</code>, arithmetic on pointers and iterators, <code>[]</code> on a raw pointer.</li>
+</ul>
+<p>Others are checked when the program runs, and throw <code>stde::SafetyError</code> with the file and line: indexes, null pointers and empty optionals that are dereferenced, <code>front()</code>, <code>back()</code> and <code>pop</code> on an empty container. Variables without an initialiser, and the numbers and pointers among the fields of a safe class, start at zero.</p>
+<p><code>safe</code> is written before a function, class, struct, namespace, lambda body or block. <code>unsafe</code> cancels it in the same places.</p>
+<p>This is not a proof like the one Rust gives. cxxe follows local variables, not the members of objects nor what the functions you call do with their arguments, and <code>safe</code> code can call ordinary C++. The exact rules are in the <a href="#specification-safe-code">specification</a>.</p>
+<h2 id="tasks">Tasks</h2>
+<p><code>spawn</code> runs a call or a block on another thread, and gives a <code>stde::Task</code>.</p>
+<pre><code class="language-cpp">long long sum(const std::vector&lt;int&gt;&amp; v, int from, int to) {
+    long long total = 0;
+    for (int i = from; i &lt; to; ++i) total += v[i];
+    return total;
+}
+
+int main() {
+    std::vector&lt;int&gt; v(1000, 2);
+    auto half = spawn sum(v, 0, 500);           // the arguments are copied
+    auto other = spawn { return sum(v, 500, 1000); }; // a block uses the variables themselves
+    std::cout &lt;&lt; half.get() + other.get() &lt;&lt; "\n"; // prints 2000
+}</code></pre>
+<p><code>get()</code> waits, and gives the result or throws what the task threw. A task never outlives its <code>Task</code> object: the destructor waits. There is nothing to join or to detach.</p>
+<p>Three constructs cover the usual cases:</p>
+<pre><code class="language-cpp">std::string load(const std::string&amp; name) { return "&lt;" + name + "&gt;"; }
+
+int main() {
+    std::string a, b;
+    parallel {                                  // waits for the tasks started inside
+        spawn { a = load("map"); }
+        spawn { b = load("player"); }
+    }
+    std::cout &lt;&lt; a &lt;&lt; b &lt;&lt; "\n";                // prints &lt;map&gt;&lt;player&gt;
+
+    std::vector&lt;double&gt; values(10000, 4.0);
+    parallel for (auto&amp; value : values) value = std::sqrt(value);
+    parallel for (int i = 0; i &lt; 10; ++i) values[i] = i;
+    std::cout &lt;&lt; values[3] &lt;&lt; values[5000] &lt;&lt; "\n"; // prints 32
+
+    std::mutex mutex;
+    std::vector&lt;int&gt; found;
+    parallel for (int i = 0; i &lt; 100; ++i) {
+        if (i % 10) continue;
+        lock (mutex) { found.push_back(i); }    // one thread at a time
+    }
+    std::cout &lt;&lt; found.size() &lt;&lt; "\n";          // prints 10
+}</code></pre>
+<ul>
+<li><code>spawn f(x)</code> evaluates and copies the arguments right away. Pass <code>std::ref(x)</code> to let the task modify <code>x</code>; objects that cannot be copied, such as mutexes, are passed by reference.</li>
+<li><code>spawn { … }</code> uses the surrounding variables by reference, except the variables of the enclosing <code>for</code> headers, which are copied. <code>spawn [x, &amp;y] { … }</code> chooses, like a lambda.</li>
+<li>Tasks share a pool of threads: starting thousands of them is fine, and a task can wait for others.</li>
+<li>In <a href="#safe-code">safe code</a>, a variable modified by several threads without <code>lock</code> or <code>std::atomic</code> is an error.</li>
+</ul>
+<p><a href="#task"><code>&lt;task&gt;</code></a> adds <code>parallel_map</code>, <code>parallel_reduce</code> and <code>parallel_sort</code>; <a href="#channel"><code>&lt;channel&gt;</code></a> passes values between tasks; <a href="#guarded"><code>&lt;guarded&gt;</code></a> ties data to its lock.</p>
 <h2 id="custom-decorators">Custom decorators</h2>
 <p>A decorator wraps functions. <code>func</code> is the decorated function.</p>
 <pre><code class="language-cpp">void @log(const std::string&amp; name, int level = 1) -&gt; func(...) {
@@ -614,7 +827,7 @@ struct Point {
 };</code></pre>
 <p>Using an <code>@experimental</code> element also gives a warning, unless <code>CXXE_ALLOW_EXPERIMENTAL</code> is defined (<code>-DCXXE_ALLOW_EXPERIMENTAL</code>).</p>
 <h2 id="headers">Headers</h2>
-<p>Put declarations that use these features in a <code>.hppe</code> file and include it from <code>.cppe</code> files. cxxe translates <code>player.hppe</code> to <code>player.hpp</code> and redirects the <code>#include</code>. Properties, named arguments and decorators then work across files.</p>
+<p>Put declarations that use these features in a <code>.hppe</code> file (or <code>.he</code>) and include it from <code>.cppe</code> files. cxxe translates <code>player.hppe</code> to <code>player.hpp</code>, and <code>player.he</code> to <code>player.h</code>. Both names can be used in <code>#include</code>. Properties, named arguments and decorators then work across files.</p>
 <pre><code class="language-cpp">// player.hppe
 #pragma once
 class Player {
@@ -642,6 +855,259 @@ int main() {
 <li>Signals (<code>signal: variable { … }</code>) were abandoned. Use a property with an <a href="#event"><code>&lt;event&gt;</code></a>.</li>
 </ul>
 
+<h1 id="specification">Specification</h1>
+<p>The exact behaviour of C++Extended: what each construct accepts, what it evaluates and when, and what happens in the cases the <a href="#language-reference">language reference</a> does not mention. Anything not described here behaves as in the C++ standard chosen for the project, C++17 or later.</p>
+<p>Terms used below:</p>
+<ul>
+<li><strong>error</strong>: cxxe refuses the file, with a message <code>file:line:column: error: …</code>;</li>
+<li><strong>C++ error</strong>: the C++ compiler refuses the generated code; its message refers to the <code>.cppe</code> file;</li>
+<li><strong>throws</strong>: an exception at run time;</li>
+<li><strong>undefined</strong>: as in C++, anything may happen.</li>
+</ul>
+<h2 id="specification-translation">Translation</h2>
+<ol>
+<li>A file is read as UTF-8 or any encoding that contains ASCII. A byte order mark is kept. Comments, strings and whitespace come out unchanged.</li>
+<li>A file without any construct of the language comes out byte for byte. In the others, only the constructs are rewritten. The generated file starts with a <code>#line</code> directive.</li>
+<li>When a construct needs it, <code>#include "cxxe_runtime.hpp"</code> is added before the first <code>#include</code> of the file.</li>
+<li>Included headers are read to know the classes, functions, enums and decorators they declare. <code>"x"</code> is searched next to the file, then in the <code>-I</code> directories; <code>&lt;x&gt;</code> in the <code>-I</code> directories only. When <code>x.hpp</code> or <code>x.h</code> does not exist, <code>x.hppe</code> or <code>x.he</code> is used. A missing <code>.hppe</code> or <code>.he</code> is an error, any other missing <code>"x"</code> a warning, and a missing <code>&lt;x&gt;</code> is ignored.</li>
+<li>The preprocessor does not run before cxxe. Both branches of an <code>#if</code> are read, macros are not expanded, and the content of a <code>#define</code> is left alone.</li>
+<li>Translation stops at the first error.</li>
+</ol>
+<h3 id="words">Words</h3>
+<p><code>dynamic</code> is a type name everywhere, unless the file declares an enumerator or a variable called <code>dynamic</code>. The other words are only special in these places, and are ordinary names elsewhere:</p>
+<table>
+<tr><th>Word</th><th>Special when</th></tr>
+<tr><td><code>property</code></td><td>it starts a member declaration: <code>property name {</code>, <code>property Type name {</code></td></tr>
+<tr><td><code>get</code>, <code>set</code>, <code>value</code></td><td>inside a property</td></tr>
+<tr><td><code>func</code></td><td>inside a decorator, and after <code>-&gt;</code> in its declaration</td></tr>
+<tr><td><code>match</code></td><td>it starts a statement or an operand and is followed by an expression and <code>{</code></td></tr>
+<tr><td><code>defer</code></td><td>it starts a statement and is followed by <code>{</code> or by a statement that does something</td></tr>
+<tr><td><code>safe</code>, <code>unsafe</code></td><td>in front of a block, or of a declaration that has its own type</td></tr>
+<tr><td><code>spawn</code></td><td>it starts an operand and is followed by a call or a block</td></tr>
+<tr><td><code>parallel</code></td><td>it starts a statement and is followed by <code>for (</code> or <code>{</code></td></tr>
+<tr><td><code>lock</code></td><td>it starts a statement: <code>lock (…) {</code></td></tr>
+<tr><td><code>as</code></td><td>between the value of a <code>match</code> and its <code>{</code></td></tr>
+</table>
+<h2 id="specification-named-arguments">Named arguments</h2>
+<ul>
+<li><code>name = value</code> is a named argument when it is a whole argument, <code>name</code> is an identifier, and the function called has a parameter with this name. Otherwise it is the C++ assignment.</li>
+<li>Positional arguments come first. A positional argument after a named one, an unknown name, a parameter given twice or a missing argument is an error.</li>
+<li><strong>Order of evaluation</strong>: the call is rewritten with the arguments in the order of the parameters. They are evaluated as in any C++ call: each exactly once, in an unspecified order. Do not rely on the order in which they are written.</li>
+<li>A parameter that is left out before a named one receives a copy of its default expression, which is evaluated at each call, in the scope of the call.</li>
+<li><strong>Overloads</strong>: only those that have all the names and enough parameters are considered. When several fit, C++ chooses among those with the same order of parameters; if their orders differ, the first one declared is used.</li>
+<li>The names are those of the declarations cxxe sees. When a declaration and the definition use different names, both are accepted.</li>
+<li>Aggregates: the fields are the parameters, in the order of their declaration. A field that is left out takes its default initialiser, or <code>{}</code>.</li>
+</ul>
+<pre><code class="language-cpp">int next_id() { static int id = 0; return ++id; }
+int show(int a = next_id(), int b = 2) { return a * 10 + b; }
+
+int main() {
+    std::cout &lt;&lt; show(b=5) &lt;&lt; "\n"; // prints 15
+    std::cout &lt;&lt; show(b=5) &lt;&lt; "\n"; // prints 25
+}</code></pre>
+<h2 id="specification-properties">Properties</h2>
+<table>
+<tr><th>Written</th><th>Does</th></tr>
+<tr><td><code>o.x</code></td><td><code>get</code>, or reads the variable when there is no <code>get</code></td></tr>
+<tr><td><code>o.x = v</code></td><td><code>set(v)</code>; the value of the expression is then <code>get</code></td></tr>
+<tr><td><code>o.x += v</code> (any compound operator)</td><td><code>set(get() + v)</code></td></tr>
+<tr><td><code>++o.x</code>, <code>--o.x</code></td><td><code>set(get() + 1)</code>; gives the new value through <code>get</code></td></tr>
+<tr><td><code>o.x++</code>, <code>o.x--</code></td><td>the same; gives the value read before</td></tr>
+</table>
+<ul>
+<li>The object is evaluated once, before the right-hand side.</li>
+<li><strong><code>get</code> returns a copy.</strong> <code>o.items.push_back(1)</code>, where <code>items</code> is a property, modifies a temporary: the property does not change. Read it, modify the copy, and assign it back, or give the class a method.</li>
+<li><code>get</code> is <code>const</code>: it can be used on constant objects, and cannot modify the object (except <code>mutable</code> variables). <code>set</code> receives its value by value; use <code>std::move(value)</code> to avoid a copy.</li>
+<li>There is no address of a property, no reference to it, and it cannot be bound to a non-constant reference: C++ error.</li>
+<li>In the class and its derived classes, the bare name is the variable; <code>this-&gt;x</code>, or <code>x</code> on another object, uses the accessors. A constructor initialiser <code>: x(1)</code> and a default value set the variable, without calling <code>set</code>.</li>
+<li>Copying, moving and comparing objects use the variables, not the accessors.</li>
+<li><code>get</code> and <code>set</code> may be recursive only through other objects: inside them the name is the variable.</li>
+<li>The access of the property is that of the place where it is written. The variable can be private and the property public: declare them in different sections.</li>
+<li>The accessors are methods called <code>get_x</code> and <code>set_x</code>: these names are taken. They are not virtual.</li>
+<li>Without <code>set</code>, any write is an error (a C++ error when cxxe does not know the type of the object).</li>
+</ul>
+<pre><code class="language-cpp">struct Meter {
+    int level = 0;
+    property level {
+        get { return level; }
+        set { level = value &gt; 10 ? 10 : value; }
+    }
+};
+
+int main() {
+    Meter m;
+    int given = (m.level = 50);
+    std::cout &lt;&lt; given &lt;&lt; m.level++ &lt;&lt; m.level &lt;&lt; "\n"; // prints 101010
+}</code></pre>
+<h2 id="specification-defer">defer</h2>
+<ul>
+<li>The code runs when the block that contains the <code>defer</code> ends: at its closing brace, or when it is left by <code>return</code>, <code>break</code>, <code>continue</code>, <code>goto</code> or an exception. A <code>defer</code> that was not reached does not run.</li>
+<li>Deferred statements and destructors of local variables run together in the reverse order of their appearance.</li>
+<li>Variables are used by reference: the code sees their value at the end.</li>
+<li>The value of <code>return</code> is computed before the deferred code runs, which therefore cannot change it (unless a reference is returned).</li>
+<li>An exception thrown by the deferred code propagates, except while another exception is leaving the block: <code>std::terminate</code> is called.</li>
+<li><code>return</code> in the deferred code, and <code>break</code>, <code>continue</code> or <code>goto</code> that would leave it, are errors.</li>
+<li>In <code>if (x) defer f();</code> the block is the <code>if</code>: <code>f</code> runs at once.</li>
+</ul>
+<pre><code class="language-cpp">int main() {
+    int x = 1;
+    {
+        defer std::cout &lt;&lt; x &lt;&lt; "\n"; // prints 2
+        x = 2;
+    }
+}</code></pre>
+<h2 id="specification-interpolated-strings">Interpolated strings</h2>
+<ul>
+<li><code>$"…"</code> is an expression of type <code>std::string</code>. There is no <code>$</code> form for raw or wide strings, nor for characters.</li>
+<li>Expressions are evaluated once each, from left to right.</li>
+<li><code>{{</code> and <code>}}</code> give one brace. A single <code>}</code>, or <code>{}</code>, is an error. Escape sequences are those of C++.</li>
+<li>Without a format, a value is written as by <code>std::ostream</code>, except <code>bool</code>, which gives <code>true</code> or <code>false</code>. Floating-point numbers use 6 significant digits. The result does not depend on the global locale.</li>
+<li>A format follows a <code>:</code> that is outside of any bracket: <code>{value:format}</code>. It is <code>[[fill]align][sign][#][0][width][.precision][type]</code>, as in <code>std::format</code>, with the types <code>d x X o b B</code> for integers, <code>e E f F g G %</code> for numbers and <code>s</code> for the rest. Dynamic widths (<code>{:{w}}</code>), <code>L</code> and the formats of dates are not supported. An invalid format, or one that does not apply to the value, throws <code>std::invalid_argument</code>.</li>
+<li>Numbers are aligned to the right and the rest to the left by default. Widths count bytes, not characters.</li>
+</ul>
+<h2 id="specification-dynamic">dynamic</h2>
+<ul>
+<li>Holds one value of any copyable type, or nothing. The type held is the decayed type of the value given: <code>dynamic("a")</code> holds a <code>const char*</code>, which must remain valid; use <code>std::string("a")</code> to keep the text.</li>
+<li>Copying a <code>dynamic</code> copies its value. Assigning replaces the value and its type.</li>
+<li><code>as&lt;T&gt;()</code> requires exactly <code>T</code>: an <code>int</code> is not a <code>long</code>. Another type throws <code>std::bad_any_cast</code>. <code>to&lt;T&gt;()</code> converts between arithmetic types as a <code>static_cast</code>, and to <code>std::string</code>; it does not read numbers in a text.</li>
+<li><code>+ - * /</code> on numbers follow C++: the division of two integers is an integer. <code>bool</code> and <code>char</code> become <code>int</code>. <code>+</code> also joins two texts. Anything else throws <code>std::runtime_error</code>, as does the division of integers by zero.</li>
+<li><code>==</code> compares numbers by value (<code>dynamic(1) == 1.0</code>), texts by content, and otherwise two values of the same type that has <code>==</code>. Values of different kinds are not equal. <code>&lt;</code>, <code>&gt;</code>, <code>&lt;=</code>, <code>&gt;=</code> are for two numbers or two texts and throw otherwise.</li>
+<li><code>if (value)</code> tells whether it holds something: <code>dynamic(0)</code> is true.</li>
+<li><code>&lt;&lt;</code> writes the value; nothing gives <code>null</code>, and a type that cannot be written, its name between angle brackets.</li>
+</ul>
+<h2 id="specification-match">match</h2>
+<ul>
+<li>The value is evaluated once. The cases are tried in order; the first that fits is executed, then the <code>match</code> ends. Several cases may fit: only the first counts.</li>
+<li>Without a case that fits, a statement does nothing, and an expression throws <code>std::runtime_error</code>.</li>
+<li><code>default</code> must be last. A case that does nothing is written <code>case 1: ;</code>. Two patterns in a row, <code>case 1: case 2:</code>, are an error, since they do not mean the same as in a <code>switch</code>: write <code>case 1, 2:</code>.</li>
+<li>Values are compared with <code>==</code>; comparing types that have no <code>==</code> is a C++ error. Ranges include both ends; a reversed range is empty.</li>
+<li>Type patterns, according to the subject:</li>
+</ul>
+<table>
+<tr><th>Subject</th><th><code>T</code> fits when</th></tr>
+<tr><td><code>dynamic</code>, <code>std::any</code></td><td>it holds exactly a <code>T</code></td></tr>
+<tr><td><code>std::variant</code></td><td>the alternative held is <code>T</code>; a <code>T</code> that is not an alternative is a C++ error</td></tr>
+<tr><td>reference or pointer to a polymorphic class</td><td>the object is a <code>T</code> or derives from it</td></tr>
+<tr><td>anything else</td><td>its type is <code>T</code>: decided by the compiler</td></tr>
+</table>
+<ul>
+<li>In a type case, the name of the subject designates the value with this type. Modifying it modifies the subject. In other cases it is the subject itself.</li>
+<li>The name is the variable matched, or the one given by <code>as</code>. An expression without <code>as</code> has no name.</li>
+<li>With several types, <code>A, B:</code>, the case is compiled once for each: its code must be valid for all of them.</li>
+<li>The guard <code>if (…)</code> is evaluated only when the pattern fits, with the name already bound.</li>
+<li><code>break</code>, <code>continue</code> and <code>return</code> in a statement act on the enclosing loop and function. The braces of a case are optional: each case is a scope.</li>
+<li>The type of an expression is the common type of its cases (<code>std::common_type</code>), texts giving <code>std::string</code>. A case may be <code>throw …</code>.</li>
+</ul>
+<h2 id="specification-null-safety">Null safety</h2>
+<ul>
+<li><code>p?-&gt;m</code> evaluates <code>p</code> once. When it is null, nothing after the <code>?-&gt;</code> is evaluated, including the arguments of a call and the right-hand side of an assignment.</li>
+<li><code>p</code> can be a raw or smart pointer, or anything that converts to <code>bool</code> and has <code>-&gt;</code>.</li>
+<li>The value when <code>p</code> is null is <code>T()</code>, where <code>T</code> is the type of the member without reference; that type then needs a default constructor. A call that returns <code>void</code> gives nothing.</li>
+<li>In a chain <code>a?-&gt;b?-&gt;c</code>, the first null gives the result of the whole chain.</li>
+<li>When it is used as a value, <code>p?-&gt;m</code> is a copy of the member.</li>
+<li><code>a ?? b</code>: when <code>a</code> is null or empty, <code>b</code>; otherwise the value of <code>a</code>: dereferenced for a <code>std::optional</code>, the pointer itself for a pointer, the <code>dynamic</code> itself. After a <code>?-&gt;</code> chain, <code>b</code> is used only if a link was null, not when the member is <code>0</code>.</li>
+<li><code>b</code> is evaluated only when it is used. <code>??</code> is right-associative and its precedence is between <code>+</code> and <code>&lt;&lt;</code>.</li>
+</ul>
+<pre><code class="language-cpp">int called = 0;
+int count() { return ++called; }
+struct Box { int n = 0; };
+
+int main() {
+    Box* none = nullptr;
+    none?-&gt;n = count();
+    std::cout &lt;&lt; called &lt;&lt; "\n";                  // prints 0
+    std::optional&lt;int&gt; zero = 0;
+    std::cout &lt;&lt; (zero ?? 5) &lt;&lt; "\n";             // prints 0
+}</code></pre>
+<h2 id="specification-custom-decorators">Custom decorators</h2>
+<ul>
+<li>The decorated function keeps its name, type and attributes. Recursive calls go through the decorator, and so do calls through a pointer to the function.</li>
+<li>The arguments of a decorator are evaluated <strong>at each call</strong> of the function, not once at the start of the program.</li>
+<li><code>@a @b void f()</code> executes <code>a</code> around <code>b</code> around <code>f</code>.</li>
+<li><code>func(...)</code> can be called any number of times. It forwards the parameters: an argument that cannot be copied is moved, so only call it once with those.</li>
+<li>Around a function that returns a value, a <code>void</code> decorator returns the result of the last <code>func(...)</code>. If it was not called, the result is a value-initialised object (a C++ error when there is none).</li>
+<li>A decorator with <code>func(int a)</code> can only be applied to a function whose parameters have the same types. Its body can read and change <code>a</code> before calling <code>func</code>.</li>
+<li>A decorator that returns a value replaces the result of the function; it is converted to its return type.</li>
+<li>The name is searched from the scope of the function outwards.</li>
+<li>The number of arguments and template arguments is checked by cxxe. Applying a decorator to a declaration, constructor, destructor, operator, lambda or variable is an error.</li>
+</ul>
+<pre><code class="language-cpp">int uses = 0;
+void @tag(int n) -&gt; func(...) { std::cout &lt;&lt; n; func(...); }
+@tag(++uses) void f() { std::cout &lt;&lt; "f"; }
+
+int main() {
+    f();
+    f();
+    std::cout &lt;&lt; "\n"; // prints 1f2f
+}</code></pre>
+<h2 id="specification-reflection">Reflection</h2>
+<ul>
+<li>Registration happens before the first use of the registry, whatever the order in which the files of the program are initialised.</li>
+<li>The name of a class is its qualified name. Two classes with the same name in one program are an error of the program: the first registered is kept.</li>
+<li><code>factory_new</code> creates the object with its default constructor and <code>new</code>: the caller owns it. Converting the result to a pointer of another class throws <code>std::runtime_error</code>, and destroys the object.</li>
+<li><code>get_member</code> looks in the real class of the object when it is polymorphic, then in its registered bases. Reading, writing and calling happen when the result is used.</li>
+<li>Writing converts between arithmetic types and between texts. A value that cannot be converted throws. Properties are read and written through their accessors.</li>
+<li>A call chooses the overload by the number of arguments; missing ones take their default values. Arguments are converted like written values.</li>
+<li><code>@exposed</code> on a member that is not public is an error.</li>
+</ul>
+<h2 id="specification-enums">Enums</h2>
+<ul>
+<li>An enum is described from its declaration: its enumerators in order, including those with the same value. <code>enum_to_string</code> gives the first name of a value.</li>
+<li>A combination of flags has no name: <code>enum_to_string</code> throws <code>std::runtime_error</code>, <code>enum_has_value</code> returns <code>false</code>.</li>
+<li><code>string_to_enum</code> is case-sensitive and takes the bare name (<code>"Red"</code>).</li>
+</ul>
+<h2 id="specification-serialization">Serialization</h2>
+<ul>
+<li>Fields are written in the order of their declaration, those of the bases first. References, static members and computed properties are not. Fields are read and written directly, without calling accessors.</li>
+<li>Reading: an unknown key is ignored; a missing key leaves the field as the default constructor made it; a value of the wrong type, or a number that does not fit, throws <code>stde::JsonError</code> with the path of the field. The object must be default-constructible.</li>
+<li>An infinite or undefined number is written <code>null</code>.</li>
+</ul>
+<h2 id="specification-safe-code">Safe code</h2>
+<p><code>safe</code> applies to the text of the function, class, namespace or block that follows it, including nested ones; not to the functions it calls. The innermost of <code>safe</code> and <code>unsafe</code> wins.</p>
+<h3 id="errors-at-translation">Errors at translation</h3>
+<ul>
+<li>Forbidden: <code>new</code>, <code>delete</code>, <code>malloc</code>, <code>calloc</code>, <code>realloc</code>, <code>free</code>, <code>alloca</code>, <code>memcpy</code>, <code>memmove</code>, <code>memset</code>, <code>strcpy</code>, <code>strncpy</code>, <code>strcat</code>, <code>strncat</code>, <code>sprintf</code>, <code>vsprintf</code>, <code>gets</code>, <code>va_arg</code>, <code>setjmp</code>, <code>longjmp</code>, <code>goto</code>, <code>asm</code>, <code>union</code>, <code>reinterpret_cast</code>, <code>const_cast</code>, <code>static_cast</code> to a pointer or a reference, C casts to a pointer.</li>
+<li><strong>Moves.</strong> After <code>std::move(x)</code> or <code>std::forward&lt;T&gt;(x)</code>, the variable <code>x</code> cannot be used until it is assigned, or refilled by <code>clear</code>, <code>reset</code>, <code>assign</code>, <code>emplace</code>, <code>swap</code> or <code>resize</code>. This holds even if the move is only in one of the branches that lead there. Numbers, raw pointers and views are copied by a move: they stay usable. After <code>std::move(p)</code> of a parameter <code>T&amp;&amp; p</code>, its members can still be used.</li>
+<li><strong>Borrows.</strong> A variable declared as a reference, a pointer, an iterator, a <code>std::string_view</code>, a <code>std::span</code>, a lambda with reference captures or a task borrows the local variables it is made from. It becomes unusable when one of them is moved, destroyed, or modified in a way that may free what is referred to: assigned, or passed to a non-<code>const</code> method or to a function that takes it by non-<code>const</code> reference. Assigning an element (<code>v[0] = 1</code>) and the methods of the standard library that only read do not count. The error is at the first use that follows, so a borrow ends with its last use. Changing another member of the object is allowed.</li>
+<li>A container cannot be modified in this way inside a range-for that goes through it.</li>
+<li>A function cannot return a reference, a pointer, a view or a lambda that borrows one of its variables or parameters passed by value. The address of a local variable cannot be stored in a member, a global variable, or an object received by reference.</li>
+<li>In a <code>spawn { }</code> block or a <code>parallel for</code>, a variable declared outside cannot be modified, unless it is a <code>std::atomic</code>, the code is in a <code>lock</code>, or it is an element whose index uses a variable of the loop.</li>
+</ul>
+<p>What is not verified: aliases created by functions whose arguments are references, the members of objects used by several methods, and everything done by the functions called.</p>
+<h3 id="checks-at-run-time">Checks at run time</h3>
+<p>A failed check throws <code>stde::SafetyError</code>, which derives from <code>std::runtime_error</code>. In a <code>noexcept</code> function, the program ends.</p>
+<table>
+<tr><th>Expression</th><th>Verified</th></tr>
+<tr><td><code>c[i]</code></td><td><code>0 &lt;= i &lt; size</code> for C arrays and classes with <code>size()</code>; not for maps, whose <code>[]</code> adds the key</td></tr>
+<tr><td><code>*p</code>, <code>p-&gt;x</code></td><td>not null, for raw, unique and shared pointers; not empty, for <code>std::optional</code></td></tr>
+<tr><td><code>c.front()</code>, <code>back()</code>, <code>top()</code>, <code>pop()</code>, <code>pop_back()</code>, <code>pop_front()</code></td><td>the container is not empty</td></tr>
+</table>
+<p>C++ errors: <code>p[i]</code> on a raw pointer, <code>+ - ++ --</code> on pointers and iterators, dereferencing an iterator, and a <code>string_view</code> or <code>span</code> made from a temporary.</p>
+<p>Local variables without an initialiser are initialised with <code>{}</code>, and so are the fields of a safe class that are numbers or pointers.</p>
+<h2 id="specification-tasks">Tasks</h2>
+<h3 id="spawn">spawn</h3>
+<ul>
+<li><code>spawn f(a, b)</code>: the arguments are evaluated in the current thread, before <code>spawn</code> returns, and copied or moved into the task. <code>f</code> receives them as temporaries: a parameter <code>T&amp;</code> needs <code>std::ref</code>. An argument that cannot be copied is passed by reference if it is a variable. The object of a method call (<code>spawn o.f()</code>) is used by reference.</li>
+<li><code>spawn { … }</code> captures by reference, except the variables declared by value in the headers of the enclosing <code>for</code> loops, which are copied. <code>return</code> gives the result of the task.</li>
+<li>The result is a <code>stde::Task&lt;T&gt;</code>, with <code>T</code> the decayed type returned. As a statement of its own, <code>spawn</code> is only allowed in a <code>parallel</code> block.</li>
+<li><code>get()</code> waits and moves the result out: calling it again throws <code>std::logic_error</code>. If the task threw, <code>get()</code> throws the same exception. An exception that nobody asks for is lost.</li>
+<li>The destructor of a <code>Task</code>, and assigning to it, wait for the end of its work. The end of a task happens before <code>get()</code>, <code>wait()</code> or the destructor returns: what it wrote can then be read.</li>
+<li>Tasks run on a pool of as many threads as the processor runs at once. They start in the order of their creation, but there is no guarantee on when. A task that has not started when it is waited for runs in the waiting thread; <code>thread_local</code> variables and thread identifiers are therefore not reliable in a task. The threads that wait for a task or a channel are replaced, so that such waits cannot block the pool; other waits should be in <code>stde::blocking</code>.</li>
+</ul>
+<h3 id="parallel">parallel</h3>
+<ul>
+<li><code>parallel { … }</code> runs its statements in the current thread. At its end, it waits for all the tasks started by the <code>spawn</code> statements written in it, then throws the first error, in the order of their creation. If an exception leaves the block, it waits first.</li>
+<li><code>parallel for</code> accepts <code>for (T i = a; i &lt; b; i += s)</code>, with <code>&lt;</code>, <code>&lt;=</code>, <code>&gt;</code>, <code>&gt;=</code> or <code>!=</code> and <code>++</code>, <code>--</code>, <code>+=</code>, <code>-=</code> on an integer, or <code>for (T x : range)</code>. Another form is an error. The bounds, the step and the range are evaluated once.</li>
+<li>The turns are executed in any order, on several threads, including the current one. Each turn has its own loop variable. The loop ends when all the turns have.</li>
+<li><code>continue</code> ends a turn. <code>break</code>, <code>return</code> and <code>goto</code> out of the block or loop are errors.</li>
+<li>After an exception, the turns that have not started may be skipped; the exception is thrown at the end of the loop.</li>
+</ul>
+<h3 id="lock">lock</h3>
+<ul>
+<li><code>lock (a, b) { … }</code> locks the mutexes, without a risk of deadlock between them, and unlocks them when the block is left in any way. The mutexes are anything with <code>lock</code>, <code>try_lock</code> and <code>unlock</code>.</li>
+<li><code>spawn</code>, <code>parallel</code> and <code>lock</code> do not make shared data safe by themselves: two threads using a variable that one of them modifies is undefined, as in C++. <a href="#specification-safe-code">Safe code</a> detects the common cases.</li>
+</ul>
+
 <h1 id="standard-library">Standard library</h1>
 <p>Headers shipped with cxxe, on top of the C++ standard library. Everything is in the namespace <code>stde</code>. They are found without any <code>-I</code> option.</p>
 <table>
@@ -650,6 +1116,9 @@ int main() {
 <tr><td><a href="#text"><code>&lt;text&gt;</code></a></td><td>split, join, trim, parse…</td></tr>
 <tr><td><a href="#file"><code>&lt;file&gt;</code></a></td><td>read and write whole files</td></tr>
 <tr><td><a href="#event"><code>&lt;event&gt;</code></a></td><td>call functions when something happens</td></tr>
+<tr><td><a href="#task"><code>&lt;task&gt;</code></a></td><td>work on several threads</td></tr>
+<tr><td><a href="#channel"><code>&lt;channel&gt;</code></a></td><td>pass values between tasks</td></tr>
+<tr><td><a href="#guarded"><code>&lt;guarded&gt;</code></a></td><td>data that can only be used while locked</td></tr>
 <tr><td><a href="#ioutput"><code>&lt;ioutput&gt;</code></a></td><td>redirect everything a program prints</td></tr>
 <tr><td><a href="#dynamic_list"><code>&lt;dynamic_list&gt;</code></a></td><td>list of values of different types</td></tr>
 <tr><td><a href="#stopwatch"><code>&lt;stopwatch&gt;</code></a></td><td>measure time</td></tr>
@@ -757,6 +1226,56 @@ int main() {
     player.score = 0;          // nobody is called
 }</code></pre>
 <p>The subscription ends when the <code>stde::Connection</code> is destroyed: keep it as long as needed, or call <code>connection.detach()</code> to keep the subscription for the life of the event. Subscribers may subscribe or disconnect while the event is calling them. An event is not thread-safe.</p>
+<h2 id="task">task</h2>
+<p>Included automatically by the files that use <a href="#tasks"><code>spawn</code> and <code>parallel</code></a>.</p>
+<pre><code class="language-cpp">#include &lt;task&gt;
+
+int main() {
+    std::vector&lt;int&gt; numbers = {3, 1, 2};
+    auto squares = stde::parallel_map(numbers, [](int n) { return n * n; });
+    std::cout &lt;&lt; squares[0] &lt;&lt; squares[1] &lt;&lt; squares[2] &lt;&lt; "\n";                   // prints 914
+    std::cout &lt;&lt; stde::parallel_reduce(numbers, 0, std::plus&lt;&gt;()) &lt;&lt; "\n";          // prints 6
+    stde::parallel_sort(numbers.begin(), numbers.end());
+    std::cout &lt;&lt; numbers.front() &lt;&lt; "\n";                                          // prints 1
+}</code></pre>
+<table>
+<tr><td><code>Task&lt;T&gt;</code></td><td><code>get()</code> (once), <code>wait()</code>, <code>ready()</code>, <code>valid()</code>; can be moved, not copied</td></tr>
+<tr><td><code>spawn(function, arguments…)</code></td><td>what the keyword calls; usable from C++ files</td></tr>
+<tr><td><code>TaskGroup</code></td><td><code>add(task)</code>, <code>wait()</code>: what <code>parallel { }</code> uses</td></tr>
+<tr><td><code>parallel_map(range, f)</code></td><td>vector of the results, in order</td></tr>
+<tr><td><code>parallel_reduce(range, identity, op)</code></td><td>combines the elements; <code>op</code> must be associative</td></tr>
+<tr><td><code>parallel_sort(first, last, less)</code></td><td></td></tr>
+<tr><td><code>parallel_chunks(count, f)</code></td><td>calls <code>f(first, last)</code> on parts of <code>0..count</code></td></tr>
+<tr><td><code>parallel_width()</code></td><td>number of tasks that run at once</td></tr>
+<tr><td><code>blocking(f)</code></td><td>runs <code>f</code>, which waits for something external, and lets the pool use another thread meanwhile</td></tr>
+</table>
+<h2 id="channel">channel</h2>
+<pre><code class="language-cpp">#include &lt;channel&gt;
+
+int main() {
+    stde::Channel&lt;int&gt; numbers(10);          // at most 10 values waiting
+    auto producer = spawn {
+        for (int i = 1; i &lt;= 100; ++i) numbers.send(i);
+        numbers.close();
+    };
+    int total = 0;
+    for (int n : numbers) total += n;        // until it is closed and empty
+    std::cout &lt;&lt; total &lt;&lt; "\n";              // prints 5050
+}</code></pre>
+<p><code>send</code> waits while the channel is full, and returns <code>false</code> when it is closed. <code>receive</code> waits for a value and returns a <code>std::optional</code>, empty once the channel is closed and empty; <code>try_receive</code> does not wait. <code>Channel&lt;T&gt;()</code> has no limit. Any number of tasks can use the same channel; copies refer to the same one.</p>
+<h2 id="guarded">guarded</h2>
+<pre><code class="language-cpp">#include &lt;guarded&gt;
+
+int main() {
+    stde::Guarded&lt;std::vector&lt;int&gt;&gt; list;
+    parallel for (int i = 0; i &lt; 100; ++i) list.lock()-&gt;push_back(i);
+    {
+        auto items = list.lock();            // locked until the end of the block
+        items-&gt;push_back(100);
+    }
+    std::cout &lt;&lt; list.with([](auto&amp; items) { return items.size(); }) &lt;&lt; "\n"; // prints 101
+}</code></pre>
+<p>The data cannot be reached without the lock. <code>try_lock()</code> returns an empty optional when another thread has it. Do not call <code>lock()</code> twice in the same statement: the second call would wait for the first.</p>
 <h2 id="ioutput">ioutput</h2>
 <p>Redirects <code>std::cout</code>, <code>printf</code>, <code>std::print</code>, and what C libraries and child processes write on the standard output.</p>
 <pre><code class="language-cpp">#include &lt;ioutput&gt;

@@ -17,7 +17,7 @@ import sys
 
 DOCS = pathlib.Path(__file__).resolve().parent
 PAGE = DOCS / "index.html"
-FILES = ["cli.md", "features.md", "stdlib.md", "CXXE_LANGUAGE_SERVER.md"]
+FILES = ["cli.md", "migration.md", "features.md", "specification.md", "stdlib.md", "CXXE_LANGUAGE_SERVER.md"]
 
 
 def slug(title):
