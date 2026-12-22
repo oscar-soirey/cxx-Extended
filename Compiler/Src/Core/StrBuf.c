@@ -10,6 +10,8 @@
 
 void str_init(Str *s) { memset(s, 0, sizeof(*s)); }
 
+/* Doubles the capacity, so that appending n characters one by one costs
+   O(n). */
 static void str_reserve(Str *s, size_t extra) {
     size_t need = s->len + extra + 1;
     size_t cap = s->cap ? s->cap : 256;
@@ -39,6 +41,7 @@ void str_ch(Str *s, char c) {
     s->data[s->len] = 0;
 }
 
+/* Gives the text to the caller, who frees it. The buffer becomes empty. */
 char *str_take(Str *s) {
     char *r = s->data ? s->data : xstrdup0("");
     s->data = NULL;
@@ -51,6 +54,7 @@ void str_free(Str *s) {
     memset(s, 0, sizeof(*s));
 }
 
+/* Removes the blanks at both ends. */
 void str_trim_ascii(Str *s) {
     size_t a = 0, b = s->len;
     while (a < b && isspace((unsigned char)s->data[a])) a++;
