@@ -83,7 +83,7 @@ static int has_scope_suffix(const char *full, const char *suffix) {
    Pointers are kept out: the caller knows whether it dereferences. */
 static char *class_name_of_type(const char *t) {
     static const char *const skip[] = { "const", "volatile", "typename", "class", "struct", "union", "static", "constexpr",
-        "inline", "mutable", "thread_local", "extern", "constinit", NULL };
+        "inline", "mutable", "thread_local", "extern", "constinit", "typedef", NULL };
     Str o;
     int depth = 0;
     str_init(&o);
