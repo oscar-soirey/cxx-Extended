@@ -10,6 +10,8 @@
 #include "Core/FileIo.h"
 #include "Core/Memory.h"
 
+/* The runtime is stored as an array of lines: some compilers limit the
+   length of a string literal. */
 static int write_lines(const char *path, const char *const *lines) {
     FILE *f = fopen(path, "wb");
     if (!f) {
@@ -39,6 +41,8 @@ static int cxxe_runtime_emit_one(const char *kind, const char *output) {
     return write_lines(output, lines);
 }
 
+/* Writes cxxe_runtime.hpp and cxxe_runtime.cpp in the directory, which is
+   created if needed. */
 int cxxe_runtime_export(const char *directory) {
     char *hpp, *cpp;
     size_t n;
@@ -61,6 +65,7 @@ int cxxe_runtime_export(const char *directory) {
     return 1;
 }
 
+/* cxxe runtime export|header|source */
 int cxxe_runtime_command(int argc, char **argv) {
     if (argc < 2) {
         fprintf(stderr, "cxxe: error: runtime expects 'export', 'header', or 'source'\n");
