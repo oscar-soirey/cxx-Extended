@@ -101,7 +101,8 @@ def main():
     exe = sys.argv[1] if len(sys.argv) > 1 else build_server()
     c = Client(exe)
     init = c.request("initialize", {"processId": None, "rootUri": uri(WS), "capabilities": {},
-                                    "initializationOptions": {"includePaths": [], "cppCompiler": "g++", "cppCheck": "onSave"}})
+                                    "initializationOptions": {"includePaths": [], "cppCompiler": "g++", "cppCheck": "onSave",
+                                                              "compilerPath": str(ROOT / "Compiler" / "cxxe")}})
     check("initialize", init and "capabilities" in init, init)
     c.notify("initialized", {})
 
@@ -222,6 +223,11 @@ def main():
         check("C++ check on save mapped to the .cppe line", cpp and cpp[0]["range"]["start"]["line"] == 3 and "undefined_thing" in cpp[0]["message"], d)
 
     # UTF-16 columns
+    std_u, _ = open_doc("Std.cppe", "#include <json>\n@serializable struct A { int x = 1; };\nint main() { return stde::to_json(A()).dump().empty() + wrong; }\n")
+    c.notify("textDocument/didSave", {"textDocument": {"uri": std_u}})
+    d = c.diagnostics(std_u)
+    shutil.which("g++") and check("C++ check finds the standard headers", d and len(d) == 1 and "wrong" in d[0]["message"], d)
+
     utf_u, utf_t = open_doc("Utf.cppe", "int value = 1; // é𝄞\nint other = value; /* é */ int third = value;\n")
     h = c.request("textDocument/definition", {"textDocument": {"uri": utf_u}, "position": pos_of(utf_t, "value;", 1)})
     check("UTF-16 positions", h and h["range"]["start"] == {"line": 0, "character": 4}, h)

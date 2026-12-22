@@ -12,6 +12,7 @@
 #include "CodeGen/CodeGen.h"
 #include "Core/FileIo.h"
 #include "Core/Memory.h"
+#include "Core/Path.h"
 #include "Driver/Pipeline.h"
 #include "Frontend/IncludeResolver.h"
 #include "Lexer/Token.h"
@@ -351,6 +352,11 @@ void cpp_check_document(LsServer *s, LsDocument *d) {
     }
     dirs = server_include_dirs(s, &n);
     for (i = 0; i < n; ++i) { str_put(&cmd, " -I"); put_quoted(&cmd, dirs[i]); }
+    if (g_cxxe_executable_dir) {
+        char *stde = path_join0(g_cxxe_executable_dir, "stde");
+        str_put(&cmd, " -I"); put_quoted(&cmd, stde);
+        free(stde);
+    }
     str_ch(&cmd, ' ');
     put_quoted(&cmd, main_path);
     str_put(&cmd, " 2>&1");

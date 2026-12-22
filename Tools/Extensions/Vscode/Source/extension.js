@@ -74,7 +74,7 @@ function serverSettings() {
   const c = config();
   return {
     includePaths: c.get('includePaths', []),
-    compilerPath: c.get('compilerPath', ''),
+    compilerPath: c.get('compilerPath', '') || findOnPath(process.platform === 'win32' ? 'cxxe.exe' : 'cxxe') || '',
     cppCompiler: c.get('cppCompiler', 'g++'),
     cppStandard: c.get('cppStandard', 'c++20'),
     cppCheck: c.get('cppCheck', 'onSave')
