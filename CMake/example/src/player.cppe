@@ -1,3 +1,5 @@
-int cxxe_value() {
-    return 42;
+#include "player.hppe"
+
+void Player::hit(int damage, int times) {
+    this->health -= damage * times;
 }

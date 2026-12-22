@@ -1,0 +1,15 @@
+#pragma once
+#include <string>
+
+// A CXXE header: translated to player.hpp in the build tree.
+class Player {
+public:
+    std::string name;
+    int health = 100;
+    property health {
+        get { return health; }
+        set { health = value < 0 ? 0 : value; }
+    }
+    Player(std::string name, int health = 100) : name(name), health(health) {}
+    void hit(int damage, int times = 1);
+};

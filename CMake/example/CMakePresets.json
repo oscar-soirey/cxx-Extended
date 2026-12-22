@@ -2,12 +2,11 @@
   "version": 6,
   "configurePresets": [
     {
-      "name": "cxxe-test",
-      "generator": "Ninja",
+      "name": "default",
       "binaryDir": "${sourceDir}/build",
-      "cacheVariables": {
-        "CMAKE_TOOLCHAIN_FILE": "${sourceDir}/../CXXEToolchain.cmake"
-      }
+      "toolchainFile": "${sourceDir}/../CXXEToolchain.cmake"
     }
-  ]
+  ],
+  "buildPresets": [{ "name": "default", "configurePreset": "default" }],
+  "testPresets": [{ "name": "default", "configurePreset": "default" }]
 }

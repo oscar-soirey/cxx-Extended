@@ -1,0 +1,12 @@
+#include "player.hppe"
+#include <iostream>
+
+void banner(); // plain C++, in banner.cpp
+
+int main() {
+    banner();
+    Player player(name="Ann", health=50);
+    player.hit(times=3, damage=20);
+    std::cout << $"{player.name}: {player.health}\n";
+    return player.health;
+}
