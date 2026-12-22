@@ -1,0 +1,4 @@
+int f(int);
+int g() {
+    parallel { spawn f(1); return 2; } // error: 'return' cannot leave a parallel block
+}

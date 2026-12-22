@@ -1,0 +1,8 @@
+#include <vector>
+int sum(const std::vector<int>& v);
+safe int f() {
+    std::vector<int> v = {1, 2};
+    auto t = spawn { return sum(v); };
+    v.push_back(3);
+    return t.get(); // error: 't' may be invalid: it refers to 'v', which was modified on line 6
+}

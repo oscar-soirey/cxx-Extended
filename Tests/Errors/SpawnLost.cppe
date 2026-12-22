@@ -1,0 +1,3 @@
+void f() {
+    spawn { f(); } // error: keep it in a variable
+}

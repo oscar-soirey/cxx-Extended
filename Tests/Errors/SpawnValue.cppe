@@ -1,0 +1,1 @@
+int f(int x) { auto t = spawn x + 1; return 0; } // error: must be followed by a call or a block

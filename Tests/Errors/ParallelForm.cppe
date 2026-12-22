@@ -1,0 +1,3 @@
+void g(int n) {
+    parallel for (int i = 0; n; ++i) {} // error: a parallel for is written
+}

@@ -1,0 +1,6 @@
+#include <vector>
+safe long f(const std::vector<int>& v) {
+    long sum = 0;
+    parallel for (int x : v) sum += x; // error: 'sum' is modified by several threads
+    return sum;
+}

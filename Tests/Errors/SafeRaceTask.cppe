@@ -1,0 +1,7 @@
+#include <vector>
+safe void f() {
+    std::vector<int> out;
+    parallel {
+        for (int i = 0; i < 9; ++i) spawn { out.push_back(i); } // error: 'out' is modified by several threads
+    }
+}
