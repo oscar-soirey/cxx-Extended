@@ -10,8 +10,11 @@
 #include "Core/StrBuf.h"
 
 #ifdef _WIN32
+#include <direct.h>
 #include <windows.h>
+#define GET_CWD(buffer, size) _getcwd((buffer), (int)(size))
 #else
+#define GET_CWD(buffer, size) getcwd((buffer), (size))
 #include <limits.h>
 #include <unistd.h>
 #ifdef __APPLE__
@@ -134,9 +137,27 @@ char *normalize_path0(const char *path) {
     return str_take(&out);
 }
 
+char *absolute_path0(const char *path) {
+    char cwd[4096];
+    char *joined, *result;
+    if (path[0] == '/' || path[0] == '\\' || (isalpha((unsigned char)path[0]) && path[1] == ':') || !GET_CWD(cwd, sizeof(cwd))) return normalize_path0(path);
+    joined = path_join0(cwd, path);
+    result = normalize_path0(joined);
+    free(joined);
+    return result;
+}
+
 int file_exists0(const char *path) {
     FILE *f = fopen(path, "rb");
     if (!f) return 0;
     fclose(f);
     return 1;
+}
+
+char *generated_name0(const char *path) {
+    static const char *const extensions[] = { ".cppe", ".hppe", ".he", NULL };
+    const char *dot = strrchr(path, '.');
+    size_t i;
+    for (i = 0; dot && extensions[i]; ++i) if (!strcmp(dot, extensions[i])) return xstrndup0(path, strlen(path) - 1);
+    return NULL;
 }
