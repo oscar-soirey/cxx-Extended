@@ -48,6 +48,9 @@ static int must_register(const IR *ir, const IRNode *n, int enums) {
     return !(n->flags & NF_EXTERNAL_DECL) && (n->flags & NF_REGISTERED);
 }
 
+/* Each file has its own namespace, named after a hash of its content, so that
+   several files can register classes in one program. NULL when the file has
+   nothing to register. */
 char *registry_namespace(const IR *ir) {
     size_t i;
     int enums = uses_enum_functions(ir);
@@ -64,6 +67,9 @@ char *registry_namespace(const IR *ir) {
 /* Registration code                                                          */
 /* ------------------------------------------------------------------------- */
 
+/* .expose_field("name", reader, writer): the registry only knows the address
+   of the object, these lambdas know its type. A const field or an array has
+   no writer. */
 static void emit_field(Emit *e, const char *type, const IRNode *f) {
     putf(e, ".expose_field(\"%s\", [](void* self) -> stde::DynamicValue { return stde::detail::read_field(static_cast<%s*>(self)->%s); }", f->name, type, f->name);
     if (!(f->type && strstr(f->type, "const") && !strchr(f->type, '*')) && !(f->flags & NF_ARRAY))
@@ -152,6 +158,7 @@ static void emit_bases(Emit *e, const IRNode *cls) {
     }
 }
 
+/* register_class<C>("C").expose_field(...).expose_method(...); */
 static void emit_class(Emit *e, const IRNode *cls) {
     int64_t c, f;
     putf(e, "stde::register_class<%s>(\"%s\")", cls->qualified, cls->qualified);
@@ -170,6 +177,7 @@ static void emit_class(Emit *e, const IRNode *cls) {
     put(e, "; ");
 }
 
+/* register_enum<E>("E").value("A", E::A)...; */
 static void emit_enum(Emit *e, const IRNode *en) {
     int64_t c;
     putf(e, "stde::register_enum<%s>(\"%s\")", en->qualified, en->qualified);
@@ -178,6 +186,8 @@ static void emit_enum(Emit *e, const IRNode *en) {
     put(e, "; ");
 }
 
+/* register_all(), at the end of the file where every class is complete, and
+   the static object that calls it at start-up. */
 void emit_registry(Emit *e) {
     size_t i;
     int enums = uses_enum_functions(e->ir);
@@ -205,6 +215,8 @@ static void open_registered(Emit *e) {
     if (e->registry) putf(e, "(%s::register_all(), ", e->registry);
 }
 
+/* The registry may be used while the program is still initialising its
+   global variables: register_all() is called first. */
 void emit_factory_call(Emit *e, const IRNode *node) {
     size_t open = (size_t)node->tok_a, close = (size_t)node->tok_b;
     open_registered(e);
@@ -215,6 +227,8 @@ void emit_factory_call(Emit *e, const IRNode *node) {
     put(e, e->registry ? "))" : ")");
 }
 
+/* object.get_member("x") -> stde::get_member(object, "x"), after
+   register_all(). */
 void emit_get_member(Emit *e, const IRNode *node) {
     size_t sep = (size_t)node->tok_a, open = (size_t)node->tok_b, close = (size_t)node->last_tok, first = (size_t)node->first_tok;
     open_registered(e);
