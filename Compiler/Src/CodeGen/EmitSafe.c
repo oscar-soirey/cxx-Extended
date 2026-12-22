@@ -11,6 +11,8 @@
 
 static void put_location(Emit *e) { put(e, ", __FILE__, __LINE__)"); }
 
+/* Wraps the expression in the helper that verifies it. The location given to
+   the helpers is that of the .cppe file, thanks to #line. */
 void emit_safe_check(Emit *e, const IRNode *node) {
     size_t a = (size_t)node->first_tok, b = (size_t)node->last_tok;
     int saved = e->no_checks;
