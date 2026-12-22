@@ -7,11 +7,14 @@
 #include "Core/Common.h"
 #include "Core/FileIo.h"
 #include "Core/Memory.h"
+#include "Core/Path.h"
 
 #ifdef _WIN32
 #include <direct.h>
+#include <windows.h>
 #define MAKE_DIR(path) _mkdir(path)
 #else
+#include <dirent.h>
 #include <sys/stat.h>
 #define MAKE_DIR(path) mkdir((path), 0777)
 #endif
@@ -59,4 +62,49 @@ int make_directories(const char *path) {
     ok = ok && (MAKE_DIR(tmp) == 0 || errno == EEXIST);
     free(tmp);
     return ok;
+}
+
+static int is_skipped_directory(const char *name) {
+    static const char *const skipped[] = { "build", "out", "node_modules", NULL };
+    size_t i;
+    if (name[0] == '.' || !strncmp(name, "cmake-build", 11) || !strncmp(name, "build-", 6)) return 1;
+    for (i = 0; skipped[i]; ++i) if (!strcmp(name, skipped[i])) return 1;
+    return 0;
+}
+
+static int compare_names(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
+
+int list_files(const char *dir, void (*f)(void *ctx, const char *path), void *ctx) {
+    char **names = NULL;
+    size_t n = 0, i;
+#ifdef _WIN32
+    char *pattern = path_join0(dir, "*");
+    WIN32_FIND_DATAA found;
+    HANDLE h = FindFirstFileA(pattern, &found);
+    free(pattern);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    do {
+        names = (char **)xrealloc(names, (n + 1) * sizeof(*names));
+        names[n++] = xstrdup0(found.cFileName);
+    } while (FindNextFileA(h, &found));
+    FindClose(h);
+#else
+    struct dirent *entry;
+    DIR *d = opendir(dir);
+    if (!d) return 0;
+    while ((entry = readdir(d)) != NULL) {
+        names = (char **)xrealloc(names, (n + 1) * sizeof(*names));
+        names[n++] = xstrdup0(entry->d_name);
+    }
+    closedir(d);
+#endif
+    if (n) qsort(names, n, sizeof(*names), compare_names);
+    for (i = 0; i < n; ++i) {
+        char *path = path_join0(dir, names[i]);
+        if (!is_skipped_directory(names[i]) && !list_files(path, f, ctx)) f(ctx, path);
+        free(path);
+        free(names[i]);
+    }
+    free(names);
+    return 1;
 }
