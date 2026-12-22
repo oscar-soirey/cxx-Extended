@@ -1,7 +1,10 @@
 /*
  * Sema/Resolve.h
  *
- * Semantic passes: native feature resolution and named argument binding.
+ * Semantic passes run between parsing and code generation:
+ *   Decorators.c  meaning and validity of every decorator
+ *   NamedArgs.c   binding of name=value arguments to parameters
+ *   Properties.c  property reads and writes (see Properties.h)
  */
 
 #ifndef CXXE_SEMA_RESOLVE_H
@@ -11,27 +14,43 @@
 #include "Core/StrBuf.h"
 #include "Ir/Ir.h"
 
+/* ---- Decorators ---- */
+
+/* Sets NF_REGISTERED, NF_EXPOSED... on decorated declarations, resolves
+   custom decorators (node.tok_a = index of the N_CUSTOM_DECORATOR) and rejects
+   invalid uses. */
+void resolve_decorators(IR *ir);
+/* Declaration of the custom decorator used by `use`, looked up from the
+   innermost scope outward. -1 when there is none. */
+int64_t find_custom_decorator(const IR *ir, const IRNode *use);
+/* k-th child of kind `kind` (-1 when there are fewer) and how many there are. */
+int64_t nth_child(const IR *ir, const IRNode *n, NodeKind kind, size_t k);
+size_t count_children(const IR *ir, const IRNode *n, NodeKind kind);
+
+/* ---- Named arguments ---- */
+
 /* Argument layout chosen for a call using named arguments. slot[i] is the
    argument node bound to parameter i, or -1 when its default value is used.
-   Parameters after param_count are omitted (C++ applies their defaults). */
+   Parameters after param_count are omitted (C++ applies their defaults).
+   When fn is a class node, the call initialises an aggregate and the
+   "parameters" are its fields. */
 typedef struct {
     int64_t fn;
     size_t param_count;
     int64_t *slot;
 } NamedCallPlan;
 
-int get_member_pattern(const IR *ir, const IRNode *n, const char **member, size_t *member_tok, size_t *close_tok);
-int find_custom_decorator_use(const IR *ir, const IRNode *use, int64_t *out_id);
-void resolve_native_features(IR *ir);
-int resolve_named_args(IR *ir);
 int node_is_named_call(const IR *ir, int64_t id);
-int find_matching_function(const IR *ir, const IRNode *call, int64_t *out);
-/* 1: planned, 0: no visible declaration, -1: declarations exist but none fits (why). */
+/* 1: planned; 0: leave the call as written (no visible declaration, or the
+   `x = 1` is an ordinary assignment); -1: no candidate fits (why). */
 int plan_named_call(const IR *ir, const IRNode *call, NamedCallPlan *plan, Str *why);
 void named_call_plan_free(NamedCallPlan *plan);
+/* Default value of parameter `index`, also searched on other declarations of
+   the same function. NULL when there is none; caller frees. */
 char *param_default_text(const IR *ir, const IRNode *fn, size_t index);
-int64_t function_param_id(const IR *ir, const IRNode *fn, size_t index);
-void check_named_calls(IR *ir);
+/* Reports calls that cannot be planned; records the parameter of each named
+   argument (arg.aux). */
+void resolve_named_args(IR *ir);
 int64_t function_param_by_name(const IR *ir, const IRNode *fn, const char *name, size_t *index_out);
 size_t function_param_count(const IR *ir, const IRNode *fn);
 
