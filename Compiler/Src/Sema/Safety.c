@@ -37,6 +37,7 @@ static int starts_expression(const TokenVec *tv, size_t i) {
     return tok_is_any(tv, i, words);
 }
 
+/* auto& [a, b] = value: each name is a variable made from the same value. */
 static size_t local_bindings(const TokenVec *tv, const LocalVar *base, size_t open, size_t b, LocalVar **out) {
     size_t close = tok_match(tv, open), i, n = 0;
     if (close == TOK_NONE || close >= b) return 0;
@@ -142,6 +143,7 @@ static int is_pointer_cast(const TokenVec *tv, size_t i) {
            !tok_is(tv, close + 1, "const") && !tok_is(tv, close + 1, "noexcept");
 }
 
+/* Constructs that are refused whatever their types. */
 static void check_token(const IR *ir, size_t i) {
     const TokenVec *tv = &ir->tokens;
     const char *t = tok_text(tv, i);
@@ -169,6 +171,7 @@ static void check_token(const IR *ir, size_t i) {
 /* Checked expressions                                                        */
 /* ------------------------------------------------------------------------- */
 
+/* Marks a..b as an expression to verify. */
 static int64_t add_check(IR *ir, SafeCheck what, size_t a, size_t b) {
     int64_t body = enclosing_body(ir, a), n = ir_add_node(ir, N_SAFE_CHECK, a, b, body >= 0 ? body : 0);
     ir->nodes[n].aux = what;
@@ -245,6 +248,8 @@ static void check_sum(IR *ir, size_t i, size_t first, size_t last) {
     ir->nodes[n].tok_b = right_end;
 }
 
+/* a[i]. Also written with brackets: lambdas, `int a[3]` and `new T[n]`,
+   which are not concerned. */
 static void check_subscript(IR *ir, size_t i, size_t first) {
     const TokenVec *tv = &ir->tokens;
     size_t close = tok_match(tv, i), s, next = i + 1, a, b, count = 0;
@@ -258,6 +263,8 @@ static void check_subscript(IR *ir, size_t i, size_t first) {
     ir->nodes[n].tok_a = i;
 }
 
+/* Finds the operation that starts or is centred on token i, and the operand
+   to verify. */
 static void add_checks(IR *ir, size_t i, size_t first, size_t last) {
     static const char *const ends_of_containers[] = { "front", "back", "pop_back", "pop_front", "pop", "top", NULL };
     const TokenVec *tv = &ir->tokens;
@@ -385,6 +392,7 @@ static void names_declared(const TokenVec *tv, size_t a, size_t b, Str *names) {
     }
 }
 
+/* Is `name` in the list made by names_declared? */
 static int has_name(const Str *names, const char *name) {
     const char *hit = names->data;
     size_t n = strlen(name);
@@ -448,6 +456,7 @@ static void check_shared_writes(const IR *ir, const IRNode *node, const uint8_t 
 /* Whole file                                                                 */
 /* ------------------------------------------------------------------------- */
 
+/* For each token, does it belong to safe code? NULL when the file has none. */
 static uint8_t *safe_tokens(const IR *ir) {
     uint8_t *safe = NULL;
     size_t i;
@@ -481,6 +490,8 @@ static uint8_t *member_tokens(const IR *ir) {
     return members;
 }
 
+/* One pass over the safe tokens. type_tokens marks those that belong to
+   types and declarators: in `int* p`, `*` is not a dereference. */
 static void check_code(IR *ir, const uint8_t *safe) {
     const TokenVec *tv = &ir->tokens;
     uint8_t *type_tokens = (uint8_t *)xcalloc(tv->n + 1, 1), *members = member_tokens(ir);
