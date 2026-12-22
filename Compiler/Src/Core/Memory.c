@@ -11,6 +11,8 @@ CxxeDiagnosticHook g_cxxe_diag_hook = NULL;
 void *g_cxxe_diag_ctx = NULL;
 jmp_buf *g_cxxe_fatal_jmp = NULL;
 
+/* Every message of the compiler goes through here: printed as
+   file:line:column, or given to the hook of the language server. */
 void cxxe_diagnostic(int severity, const char *path, unsigned line, unsigned column, const char *fmt, va_list ap) {
     const char *level = severity == CXXE_DIAG_ERROR ? "error" : "warning";
     if (g_cxxe_diag_hook) {
@@ -40,6 +42,7 @@ void cxxe_diagnostic(int severity, const char *path, unsigned line, unsigned col
     }
 }
 
+/* Fatal error without a position in the source. Does not return. */
 void die(const char *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
@@ -48,6 +51,7 @@ void die(const char *fmt, ...) {
     exit(1); /* not reached */
 }
 
+/* The x functions never return NULL: running out of memory is a fatal error. */
 void *xmalloc(size_t n) {
     void *p = malloc(n ? n : 1);
     if (!p) die("out of memory (%zu bytes)", n);
