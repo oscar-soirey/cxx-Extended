@@ -17,6 +17,8 @@
 
 static int is_safe_word(const TokenVec *tv, size_t i) { return tok_is(tv, i, "safe") || tok_is(tv, i, "unsafe"); }
 
+/* Does the file define this name as a macro? It then keeps the meaning of
+   the macro. */
 static int is_macro(const TokenVec *tv, const char *name) {
     size_t i;
     for (i = 0; i < tv->n; ++i) {
@@ -30,6 +32,8 @@ static int is_macro(const TokenVec *tv, const char *name) {
     return 0;
 }
 
+/* The node covers the word only: the code after it is parsed as usual.
+   tok_a..tok_b tells what it applies to. */
 static int64_t add_safe_node(Parser *p, size_t i, int64_t parent) {
     int64_t n = ir_add_node(p->ir, N_SAFE, i, i, parent);
     p->ir->nodes[n].aux = tok_is(&p->ir->tokens, i, "safe");
