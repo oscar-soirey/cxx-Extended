@@ -1,0 +1,9 @@
+#include <string>
+#include <utility>
+void take(std::string s);
+safe void f() {
+    std::string s = "x";
+    for (int i = 0; i < 2; ++i) {
+        take(std::move(s)); // error: 's' is used after being moved (line 7)
+    }
+}

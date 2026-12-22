@@ -1,0 +1,7 @@
+#include <memory>
+void take(std::unique_ptr<int> p);
+safe int f(int n) {
+    auto p = std::make_unique<int>(1);
+    match n { case 0: take(std::move(p)); case 1: return 1; default: n = 2; }
+    return *p; // error: 'p' is used after being moved (line 5)
+}

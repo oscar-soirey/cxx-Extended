@@ -1,0 +1,9 @@
+#include <memory>
+void take(std::unique_ptr<int> p);
+int f(std::unique_ptr<int> p) {
+    int* raw = new int(1);
+    safe {
+        take(std::move(p));
+        return *p + *raw; // error: 'p' is used after being moved (line 6)
+    }
+}

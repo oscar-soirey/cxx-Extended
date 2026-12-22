@@ -1,0 +1,7 @@
+#include <string>
+#include <utility>
+void take(std::string s);
+safe std::size_t f(std::string s, bool b) {
+    if (b) { take(std::move(s)); } else { s += "x"; }
+    return s.size(); // error: 's' is used after being moved (line 5)
+}
