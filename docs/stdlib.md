@@ -9,6 +9,9 @@ the namespace `stde`. They are found without any `-I` option.
 | [`<text>`](#text) | split, join, trim, parse… |
 | [`<file>`](#file) | read and write whole files |
 | [`<event>`](#event) | call functions when something happens |
+| [`<task>`](#task) | work on several threads |
+| [`<channel>`](#channel) | pass values between tasks |
+| [`<guarded>`](#guarded) | data that can only be used while locked |
 | [`<ioutput>`](#ioutput) | redirect everything a program prints |
 | [`<dynamic_list>`](#dynamic_list) | list of values of different types |
 | [`<stopwatch>`](#stopwatch) | measure time |
@@ -150,6 +153,77 @@ The subscription ends when the `stde::Connection` is destroyed: keep it as long
 as needed, or call `connection.detach()` to keep the subscription for the life
 of the event. Subscribers may subscribe or disconnect while the event is
 calling them. An event is not thread-safe.
+
+## task
+
+Included automatically by the files that use [`spawn` and `parallel`](features.md#tasks).
+
+```cpp
+#include <task>
+
+int main() {
+    std::vector<int> numbers = {3, 1, 2};
+    auto squares = stde::parallel_map(numbers, [](int n) { return n * n; });
+    std::cout << squares[0] << squares[1] << squares[2] << "\n";                   // prints 914
+    std::cout << stde::parallel_reduce(numbers, 0, std::plus<>()) << "\n";          // prints 6
+    stde::parallel_sort(numbers.begin(), numbers.end());
+    std::cout << numbers.front() << "\n";                                          // prints 1
+}
+```
+
+| | |
+|---|---|
+| `Task<T>` | `get()` (once), `wait()`, `ready()`, `valid()`; can be moved, not copied |
+| `spawn(function, arguments…)` | what the keyword calls; usable from C++ files |
+| `TaskGroup` | `add(task)`, `wait()`: what `parallel { }` uses |
+| `parallel_map(range, f)` | vector of the results, in order |
+| `parallel_reduce(range, identity, op)` | combines the elements; `op` must be associative |
+| `parallel_sort(first, last, less)` | |
+| `parallel_chunks(count, f)` | calls `f(first, last)` on parts of `0..count` |
+| `parallel_width()` | number of tasks that run at once |
+| `blocking(f)` | runs `f`, which waits for something external, and lets the pool use another thread meanwhile |
+
+## channel
+
+```cpp
+#include <channel>
+
+int main() {
+    stde::Channel<int> numbers(10);          // at most 10 values waiting
+    auto producer = spawn {
+        for (int i = 1; i <= 100; ++i) numbers.send(i);
+        numbers.close();
+    };
+    int total = 0;
+    for (int n : numbers) total += n;        // until it is closed and empty
+    std::cout << total << "\n";              // prints 5050
+}
+```
+
+`send` waits while the channel is full, and returns `false` when it is closed.
+`receive` waits for a value and returns a `std::optional`, empty once the channel
+is closed and empty; `try_receive` does not wait. `Channel<T>()` has no limit.
+Any number of tasks can use the same channel; copies refer to the same one.
+
+## guarded
+
+```cpp
+#include <guarded>
+
+int main() {
+    stde::Guarded<std::vector<int>> list;
+    parallel for (int i = 0; i < 100; ++i) list.lock()->push_back(i);
+    {
+        auto items = list.lock();            // locked until the end of the block
+        items->push_back(100);
+    }
+    std::cout << list.with([](auto& items) { return items.size(); }) << "\n"; // prints 101
+}
+```
+
+The data cannot be reached without the lock. `try_lock()` returns an empty
+optional when another thread has it. Do not call `lock()` twice in the same
+statement: the second call would wait for the first.
 
 ## ioutput
 
