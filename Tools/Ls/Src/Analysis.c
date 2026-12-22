@@ -331,11 +331,7 @@ void cpp_check_document(LsServer *s, LsDocument *d) {
     snprintf(dir, sizeof(dir), "%s/%08lx", s->temp_dir, hash_path(d->unit.path) & 0xffffffffUL);
     snprintf(rt_dir, sizeof(rt_dir), "%s/runtime", s->temp_dir);
     snprintf(main_path, sizeof(main_path), "%s/%s.cpp", dir, path_basename(d->unit.path));
-    {
-        char rt_file[1200];
-        snprintf(rt_file, sizeof(rt_file), "%s/cxxe_runtime.hpp", rt_dir);
-        write_file(rt_file, CXXE_RUNTIME_HPP, CXXE_RUNTIME_HPP_SIZE);
-    }
+    cxxe_runtime_export(rt_dir);
     if (!write_file(main_path, d->generated, strlen(d->generated))) return;
     generate_headers(s, &d->unit.ir, d->unit.path, dir, 0);
 

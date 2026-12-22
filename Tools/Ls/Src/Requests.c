@@ -75,15 +75,29 @@ static const char *builtin_doc(const char *word) {
     if (!strcmp(word, "exposed"))
         return "**@exposed** (native decorator)\n\nExposes a public field or method of a `@register` class to "
                "runtime reflection: `obj->get_member(\"name\")`.";
+    if (!strcmp(word, "serializable"))
+        return "**@serializable** (native decorator)\n\nMakes every variable of the class readable and writable by "
+               "serializers such as `<json>`: `stde::to_json(obj)`, `stde::from_json<T>(json)`.";
+    if (!strcmp(word, "deprecated"))
+        return "**@deprecated**(\"message\")\n\nThe C++ compiler warns at every use, with the message.";
+    if (!strcmp(word, "since")) return "**@since**(\"version\")\n\nDocuments the version that introduced the declaration.";
+    if (!strcmp(word, "experimental"))
+        return "**@experimental**(\"message\")\n\nUnstable interface: the C++ compiler warns at every use unless "
+               "`CXXE_ALLOW_EXPERIMENTAL` is defined.";
     if (!strcmp(word, "property"))
-        return "**property** name { get { ... } set { ... } }\n\nNative accessors for the field with the same name. "
-               "`obj.name` calls the getter, `obj.name = v` the setter (generated as `get_name()` / `set_name()`).";
+        return "**property** name { get { ... } set { ... } }\n\nNative accessors for the variable with the same name. "
+               "`obj.name` calls the getter, `obj.name = v` the setter (generated as `get_name()` / `set_name()`).\n\n"
+               "**property** Type name { ... } declares a computed property, without variable.";
+    if (!strcmp(word, "defer"))
+        return "**defer** { ... } or **defer** statement;\n\nRuns when the enclosing scope exits, whatever the way out. "
+               "Several defers run in reverse order.";
     if (!strcmp(word, "get")) return "**get** block of a property: returns the value read by `obj.name`.";
     if (!strcmp(word, "set")) return "**set** block of a property: `value` holds the assigned value (same type as the field).";
     if (!strcmp(word, "value")) return "**value**: the value being assigned, inside a property `set` block.";
     if (!strcmp(word, "match"))
-        return "**match** value { Type: statement; ... default: statement; }\n\nType-based dispatch on a `dynamic` value; "
-               "inside a case the value is already cast to that type.";
+        return "**match** value { Type: ... case 1, 2: ... default: ... }\n\nSelects a case by type (`dynamic`, `std::any`, "
+               "`std::variant`, polymorphic classes) or by value (`case`). Inside a type case the value already has that type. "
+               "As an expression: `auto s = match v { int => \"int\"; default => \"other\"; };`";
     if (!strcmp(word, "dynamic")) return "**dynamic**: value whose type is only known at runtime (`is<T>()`, `as<T>()`, `match`).";
     if (!strcmp(word, "func")) return "**func**: the decorated function, inside a custom decorator body.";
     return NULL;
@@ -123,7 +137,7 @@ void feature_hover(LsServer *s, LsDocument *d, const Json *params, Str *out) {
     if (!strcmp(TK(ir, tok), "value") && in_setter(ir, tok)) { put_markdown(out, builtin_doc("value"), u, tok); return; }
     if (!sym_resolve(s, u, tok, &sym)) {
         const char *doc = builtin_doc(TK(ir, tok));
-        if (doc && strcmp(TK(ir, tok), "register") && strcmp(TK(ir, tok), "exposed")) put_markdown(out, doc, u, tok);
+        if (doc && !is_native_decorator(TK(ir, tok))) put_markdown(out, doc, u, tok);
         else str_put(out, "null");
         return;
     }
@@ -443,6 +457,7 @@ static void keyword_items(Items *it, const IR *ir, size_t tok) {
     for (i = 0; CPP_KEYWORDS[i]; ++i) item(it, CPP_KEYWORDS[i], CK_KEYWORD, NULL, NULL, NULL, "4");
     item(it, "property", CK_KEYWORD, "CXXE", builtin_doc("property"), NULL, "3");
     item(it, "match", CK_KEYWORD, "CXXE", builtin_doc("match"), NULL, "3");
+    item(it, "defer", CK_KEYWORD, "CXXE", builtin_doc("defer"), NULL, "3");
     item(it, "dynamic", CK_KEYWORD, "CXXE", builtin_doc("dynamic"), NULL, "3");
     if (tok != SIZE_MAX && in_setter(ir, tok)) item(it, "value", CK_VARIABLE, "assigned value", builtin_doc("value"), NULL, "0");
 }
@@ -551,8 +566,8 @@ static void named_argument_items(Items *it, LsServer *s, LsUnit *u, size_t calle
 
 static void decorator_items(Items *it, LsUnit *u) {
     size_t i;
-    item(it, "register", CK_EVENT, "native decorator", builtin_doc("register"), NULL, "0");
-    item(it, "exposed", CK_EVENT, "native decorator", builtin_doc("exposed"), NULL, "0");
+    for (i = 0; NATIVE_DECORATORS[i]; ++i)
+        item(it, NATIVE_DECORATORS[i], CK_EVENT, "native decorator", builtin_doc(NATIVE_DECORATORS[i]), NULL, "0");
     for (i = 0; i < u->ir.node_count; ++i) {
         const IRNode *n = &u->ir.nodes[i];
         char *detail;
@@ -565,14 +580,24 @@ static void decorator_items(Items *it, LsUnit *u) {
 
 static void stde_items(Items *it) {
     static const char *const fns[][2] = {
-        { "factory_new", "Base* factory_new(const std::string& name) — new instance of a @register class" },
-        { "factory_find", "factory_find(name) — the registered type, use as new stde::factory_find(\"A\")()" },
+        { "factory_new", "FactoryResult factory_new(std::string_view name) — new instance of a @register class" },
+        { "factory_unique", "std::unique_ptr<T> factory_unique<T>(std::string_view name)" },
+        { "factory_find", "std::shared_ptr<ClassInfo> factory_find(std::string_view name)" },
+        { "is_registered", "bool is_registered(std::string_view name)" },
+        { "class_names", "std::vector<std::string> class_names()" },
+        { "member_names", "std::vector<std::string> member_names(std::string_view class_name)" },
+        { "get_member", "MemberProxy get_member(object, std::string_view name)" },
         { "enum_to_string", "std::string enum_to_string(E value)" },
-        { "string_to_enum", "E string_to_enum<E>(const std::string& name)" },
+        { "string_to_enum", "E string_to_enum<E>(std::string_view name)" },
+        { "enum_parse", "std::optional<E> enum_parse<E>(std::string_view name)" },
         { "enum_names", "std::vector<std::string> enum_names<E>()" },
+        { "enum_values", "std::vector<E> enum_values<E>()" },
+        { "enum_count", "std::size_t enum_count<E>()" },
         { "enum_has_value", "bool enum_has_value(E value)" },
-        { "enum_has_name", "bool enum_has_name<E>(const std::string& name)" },
-        { "get_enum_info", "get_enum_info<E>()" },
+        { "enum_has_name", "bool enum_has_name<E>(std::string_view name)" },
+        { "get_enum_info", "std::shared_ptr<EnumInfo> get_enum_info<E>()" },
+        { "to_text", "std::string to_text(const T& value)" },
+        { "format_value", "std::string format_value(const T& value, std::string_view spec)" },
         { NULL, NULL } };
     size_t i;
     for (i = 0; fns[i][0]; ++i) item(it, fns[i][0], CK_FUNCTION, fns[i][1], NULL, NULL, "0");
@@ -598,7 +623,7 @@ void feature_completion(LsServer *s, LsDocument *d, const Json *params, Str *out
 
     if (start > 0 && text[start - 1] == '@') {
         decorator_items(&it, u);
-    } else if (tok != SIZE_MAX && (TKIS(ir, tok, ".") || TKIS(ir, tok, "->"))) {
+    } else if (tok != SIZE_MAX && (TKIS(ir, tok, ".") || is_arrow_text(TK(ir, tok)))) {
         LsUnit *cu = NULL;
         int64_t cls;
         if (receiver_class(s, u, tok, &cu, &cls)) class_members(s, cu, cls, member_item_cb, &it);
@@ -977,7 +1002,7 @@ void feature_semantic_tokens(LsServer *s, LsDocument *d, const Json *params, Str
         if (n->kind == N_NAMED_ARG) type[n->first_tok] = ST_PARAMETER;
         if (n->kind == N_PROPERTY_SET) {
             for (t = (size_t)n->first_tok + 1; t <= (size_t)n->last_tok && t < nt; ++t)
-                if (TKIS(ir, t, "value") && !TKIS(ir, t - 1, ".") && !TKIS(ir, t - 1, "->")) type[t] = ST_PARAMETER;
+                if (TKIS(ir, t, "value") && !TKIS(ir, t - 1, ".") && !is_arrow_text(TK(ir, t - 1))) type[t] = ST_PARAMETER;
         }
     }
     /* uses */
@@ -987,7 +1012,7 @@ void feature_semantic_tokens(LsServer *s, LsDocument *d, const Json *params, Str
         if (i > 0 && TKIS(ir, i - 1, "@")) { type[i] = ST_DECORATOR; type[i - 1] = ST_DECORATOR; continue; }
         if (!strcmp(t, "dynamic")) { type[i] = ST_KEYWORD; continue; }
         if (is_keyword(t)) continue;
-        if (i > 0 && (TKIS(ir, i - 1, ".") || TKIS(ir, i - 1, "->"))) {
+        if (i > 0 && (TKIS(ir, i - 1, ".") || is_arrow_text(TK(ir, i - 1)))) {
             size_t k;
             for (k = name_lookup(names, name_n, t); k < name_n && !strcmp(names[k].name, t); ++k) {
                 const IRNode *n = &ir->nodes[names[k].node];

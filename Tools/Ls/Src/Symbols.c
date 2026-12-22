@@ -15,6 +15,16 @@
 #define TK(ir, i) ((i) < (ir)->tokens.n ? (ir)->tokens.v[(i)].text : "")
 #define TKIS(ir, i, s) (strcmp(TK(ir, i), (s)) == 0)
 
+const char *const NATIVE_DECORATORS[] = { "register", "exposed", "serializable", "deprecated", "since", "experimental", NULL };
+
+int is_native_decorator(const char *name) {
+    size_t i;
+    for (i = 0; NATIVE_DECORATORS[i]; ++i) if (!strcmp(NATIVE_DECORATORS[i], name)) return 1;
+    return 0;
+}
+
+int is_arrow_text(const char *t) { return !strcmp(t, "->") || !strcmp(t, "?->"); }
+
 static int is_word(const IR *ir, size_t i) {
     return i < ir->tokens.n && ir->tokens.v[i].kind == TK_IDENTIFIER;
 }
@@ -85,7 +95,7 @@ size_t decl_name_token(const IR *ir, int64_t node) {
     }
     for (i = a; i <= b; ++i) {
         if (!TKIS(ir, i, n->name) || !is_word(ir, i)) continue;
-        if (i > 0 && (TKIS(ir, i - 1, ".") || TKIS(ir, i - 1, "->"))) continue;
+        if (i > 0 && (TKIS(ir, i - 1, ".") || is_arrow_text(TK(ir, i - 1)))) continue;
         return i;
     }
     return SIZE_MAX;
@@ -315,7 +325,7 @@ static int resolve_depth = 0;
 int receiver_class(LsServer *s, LsUnit *u, size_t sep, LsUnit **out_unit, int64_t *out_cls) {
     const IR *ir = &u->ir;
     char type[512], bare[256];
-    int arrow = TKIS(ir, sep, "->") ? 1 : 0;
+    int arrow = is_arrow_text(TK(ir, sep)) ? 1 : 0;
     size_t r;
     LsSymbol sym;
     if (sep == 0 || resolve_depth > 6) return 0;
@@ -547,7 +557,7 @@ int sym_resolve(LsServer *s, LsUnit *u, size_t tok, LsSymbol *out) {
         size_t j = tok;
         while (j >= 2 && TKIS(ir, j - 1, "::") && is_word(ir, j - 2)) j -= 2;
         if (j >= 1 && TKIS(ir, j - 1, "@")) {
-            if (j == tok && (!strcmp(name, "register") || !strcmp(name, "exposed"))) { out->kind = SYM_NATIVE_DECORATOR; return 1; }
+            if (j == tok && is_native_decorator(name)) { out->kind = SYM_NATIVE_DECORATOR; return 1; }
             for (i = 0; i < ir->node_count; ++i)
                 if (ir->nodes[i].kind == N_CUSTOM_DECORATOR && ir->nodes[i].name && !strcmp(ir->nodes[i].name, name)) { set_node(out, u, (int64_t)i); return 1; }
             return 0;
@@ -581,7 +591,7 @@ int sym_resolve(LsServer *s, LsUnit *u, size_t tok, LsSymbol *out) {
         break;
     }
 
-    if (!strcmp(prev, ".") || !strcmp(prev, "->")) {
+    if (!strcmp(prev, ".") || is_arrow_text(prev)) {
         LsUnit *cu = NULL;
         int64_t cls;
         if (receiver_class(s, u, tok - 1, &cu, &cls)) {
@@ -691,7 +701,7 @@ static void symbol_type(LsServer *s, const LsSymbol *sym, char *out, size_t cap)
     }
     if (sym->kind == SYM_NODE) {
         const IRNode *n = &sym->unit->ir.nodes[sym->node];
-        if (n->kind == N_PROPERTY && n->parent >= 0) {
+        if (n->kind == N_PROPERTY && n->parent >= 0 && !(n->flags & NF_PROPERTY_COMPUTED)) {
             int64_t c;
             for (c = sym->unit->ir.nodes[n->parent].first_child; c >= 0; c = sym->unit->ir.nodes[c].next_sibling) {
                 const IRNode *f = &sym->unit->ir.nodes[c];
@@ -777,7 +787,7 @@ size_t sym_occurrences(LsServer *s, const LsSymbol *sym_in, LsOcc **out) {
         if (fn >= 0 && !is_external(&ir->nodes[fn]) && ir->nodes[fn].first_tok < ir->tokens.n) {
             for (i = (size_t)ir->nodes[fn].first_tok; i <= (size_t)ir->nodes[fn].last_tok && i < ir->tokens.n; ++i) {
                 if (!TKIS(ir, i, name) || !is_word(ir, i)) continue;
-                if (i > 0 && (TKIS(ir, i - 1, ".") || TKIS(ir, i - 1, "->") || TKIS(ir, i - 1, "::"))) continue;
+                if (i > 0 && (TKIS(ir, i - 1, ".") || is_arrow_text(TK(ir, i - 1)) || TKIS(ir, i - 1, "::"))) continue;
                 occ_add(&l, sym.unit, i, i == sym.decl_tok);
             }
         }
@@ -822,10 +832,10 @@ size_t sym_occurrences(LsServer *s, const LsSymbol *sym_in, LsOcc **out) {
                 prev = i > 0 ? TK(ir, i - 1) : "";
                 if (decorator) ok = !strcmp(prev, "@") || is_any_decl_token(ir, i);
                 else if (member && d->kind == N_ENUMERATOR) {
-                    ok = strcmp(prev, ".") && strcmp(prev, "->") &&
+                    ok = strcmp(prev, ".") && !is_arrow_text(prev) &&
                          (strcmp(prev, "::") || (owner_name && i >= 2 && TKIS(ir, i - 2, owner_name)));
                 } else if (member) {
-                    if (!strcmp(prev, ".") || !strcmp(prev, "->")) {
+                    if (!strcmp(prev, ".") || is_arrow_text(prev)) {
                         LsUnit *cu = NULL;
                         int64_t cls;
                         ok = 1;
@@ -844,7 +854,7 @@ size_t sym_occurrences(LsServer *s, const LsSymbol *sym_in, LsOcc **out) {
                         }
                     }
                 } else {
-                    ok = strcmp(prev, ".") && strcmp(prev, "->") && strcmp(prev, "@");
+                    ok = strcmp(prev, ".") && !is_arrow_text(prev) && strcmp(prev, "@");
                     if (ok && strcmp(prev, "::")) {
                         int64_t fn = enclosing_callable(ir, i);
                         if (fn >= 0) {

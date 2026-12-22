@@ -62,4 +62,10 @@ char *decl_text(const LsUnit *u, int64_t node);
 /* Parameter display text ("int x = 0"). */
 char *param_text(const LsUnit *u, int64_t param);
 
+/* `->` or the null-safe `?->` */
+int is_arrow_text(const char *t);
+/* @register, @exposed... NULL-terminated. */
+extern const char *const NATIVE_DECORATORS[];
+int is_native_decorator(const char *name);
+
 #endif
