@@ -9,6 +9,8 @@
 #include "Core/Memory.h"
 #include "Ir/Ir.h"
 
+/* "  #  include <x>" -> "include". The result is only valid until the next
+   call. */
 const char *pp_keyword(const char *s) {
     const char *p = s;
     static char kw[64];
@@ -43,6 +45,7 @@ static NodeKind pp_kind(const char *s) {
     return N_PREPROCESSOR;
 }
 
+/* A node per directive. Only #include matters later. */
 void parse_preprocessor(Parser *p, size_t i, int64_t parent) {
     int64_t n = ir_add_node(p->ir, pp_kind(pt(p, i)), i, i, parent);
     const char *raw = pt(p, i);
