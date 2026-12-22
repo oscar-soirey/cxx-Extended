@@ -98,6 +98,17 @@ static const char *builtin_doc(const char *word) {
         return "**match** value { Type: ... case 1, 2: ... default: ... }\n\nSelects a case by type (`dynamic`, `std::any`, "
                "`std::variant`, polymorphic classes) or by value (`case`). Inside a type case the value already has that type. "
                "As an expression: `auto s = match v { int => \"int\"; default => \"other\"; };`";
+    if (!strcmp(word, "safe"))
+        return "**safe** function, class or { block }\n\nVerifies memory accesses: indexes and pointers at run time "
+               "(`stde::SafetyError`), moves, references and data races at translation. **unsafe** is the way out.";
+    if (!strcmp(word, "unsafe")) return "**unsafe** { ... }\n\nOrdinary C++ inside `safe` code.";
+    if (!strcmp(word, "spawn"))
+        return "**spawn** f(arguments) or **spawn** { ... }\n\nRuns on another thread and gives a `stde::Task`: `get()` waits "
+               "for the result. The arguments are copied; a block uses the variables by reference.";
+    if (!strcmp(word, "parallel"))
+        return "**parallel** { ... } waits for the tasks spawned inside.\n\n**parallel for** (...) shares the turns of the loop "
+               "between threads.";
+    if (!strcmp(word, "lock")) return "**lock** (mutex) { ... }\n\nLocks one or several mutexes during the block.";
     if (!strcmp(word, "dynamic")) return "**dynamic**: value whose type is only known at runtime (`is<T>()`, `as<T>()`, `match`).";
     if (!strcmp(word, "func")) return "**func**: the decorated function, inside a custom decorator body.";
     return NULL;
@@ -459,6 +470,11 @@ static void keyword_items(Items *it, const IR *ir, size_t tok) {
     item(it, "match", CK_KEYWORD, "CXXE", builtin_doc("match"), NULL, "3");
     item(it, "defer", CK_KEYWORD, "CXXE", builtin_doc("defer"), NULL, "3");
     item(it, "dynamic", CK_KEYWORD, "CXXE", builtin_doc("dynamic"), NULL, "3");
+    item(it, "safe", CK_KEYWORD, "CXXE", builtin_doc("safe"), NULL, "3");
+    item(it, "unsafe", CK_KEYWORD, "CXXE", builtin_doc("unsafe"), NULL, "3");
+    item(it, "spawn", CK_KEYWORD, "CXXE", builtin_doc("spawn"), NULL, "3");
+    item(it, "parallel", CK_KEYWORD, "CXXE", builtin_doc("parallel"), NULL, "3");
+    item(it, "lock", CK_KEYWORD, "CXXE", builtin_doc("lock"), NULL, "3");
     if (tok != SIZE_MAX && in_setter(ir, tok)) item(it, "value", CK_VARIABLE, "assigned value", builtin_doc("value"), NULL, "0");
 }
 
@@ -596,6 +612,9 @@ static void stde_items(Items *it) {
         { "enum_has_value", "bool enum_has_value(E value)" },
         { "enum_has_name", "bool enum_has_name<E>(std::string_view name)" },
         { "get_enum_info", "std::shared_ptr<EnumInfo> get_enum_info<E>()" },
+        { "parallel_map", "std::vector<T> parallel_map(range, f) — results of f on each element (<task>)" },
+        { "parallel_reduce", "T parallel_reduce(range, T identity, operation) — combines the elements (<task>)" },
+        { "parallel_sort", "void parallel_sort(first, last, less) (<task>)" },
         { "to_text", "std::string to_text(const T& value)" },
         { "format_value", "std::string format_value(const T& value, std::string_view spec)" },
         { NULL, NULL } };
