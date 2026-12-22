@@ -7,14 +7,42 @@
 #include "Core/Common.h"
 #include "Cli/Cli.h"
 #include "CodeGen/CodeGen.h"
+#include "Core/FileIo.h"
 #include "Core/Memory.h"
 #include "Core/Path.h"
 #include "Driver/Build.h"
+#include "Driver/Migrate.h"
 #include "Driver/Pipeline.h"
 #include "Ir/Ir.h"
 #include "Ir/IrDump.h"
 #include "Ir/IrSerialize.h"
 #include "Runtime/Runtime.h"
+
+static void put_dependency(Str *out, const char *path) {
+    for (; *path; ++path) {
+        if (*path == ' ' || *path == '#') str_ch(out, '\\');
+        if (*path == '$') str_ch(out, '$');
+        str_ch(out, *path == '\\' ? '/' : *path);
+    }
+}
+
+/* output: input header header... */
+static void write_dependencies(const IR *ir, const char *output, const char *file) {
+    Str out;
+    size_t i;
+    str_init(&out);
+    put_dependency(&out, output);
+    str_ch(&out, ':');
+    for (i = 0; i < ir->included_n; ++i) {
+        char *path = absolute_path0(ir->included[i]);
+        str_put(&out, " \\\n  ");
+        put_dependency(&out, path);
+        free(path);
+    }
+    str_ch(&out, '\n');
+    write_bytes(file, out.data, out.len);
+    str_free(&out);
+}
 
 static int run_translate(const char *input, const char *output, const BuildOptions *o) {
     IR ir;
@@ -26,6 +54,7 @@ static int run_translate(const char *input, const char *output, const BuildOptio
         str_free(&out);
     } else {
         emit_exact(&ir, output);
+        if (o->dependency_file) write_dependencies(&ir, output, o->dependency_file);
         printf("cxxe: %s -> %s\n", input, output);
     }
     ir_free(&ir);
@@ -67,6 +96,7 @@ static int run_command(const char *command, int argc, char **argv, const BuildOp
     if (!strcmp(command, "runtime")) return cxxe_runtime_command(argc + 1, argv - 1);
     if (!strcmp(command, "build")) return cxxe_build(argc, argv, o);
     if (!strcmp(command, "run")) return cxxe_run(argc, argv, o);
+    if (!strcmp(command, "migrate")) return cxxe_migrate(argc, argv, o);
     if (argc && argv[0][0] == '-' && argv[0][1]) return invalid_option(argv[0]);
     if (!strcmp(command, "translate") || !strcmp(command, "roundtrip")) return argc == 2 ? run_translate(argv[0], argv[1], o) : command_usage(command);
     if (!strcmp(command, "check")) return argc ? run_check(argc, argv, o) : command_usage(command);
@@ -90,6 +120,7 @@ int main(int argc, char **argv) {
         if (!strcmp(a, "-h") || !strcmp(a, "--help")) { usage(stdout); result = 0; }
         else if (!strcmp(a, "-v") || !strcmp(a, "--version")) { print_version(); result = 0; }
         else if (!strncmp(a, "-std=", 5) && a[5]) o.standard = a + 5;
+        else if (!strcmp(a, "-MF")) { if (i + 1 < argc) o.dependency_file = argv[++i]; else result = invalid_option(a); }
         else if (!strncmp(a, "-I", 2)) {
             const char *dir = a[2] ? a + 2 : i + 1 < argc ? argv[++i] : NULL;
             if (dir) build_options_add_include(&o, dir); else result = invalid_option("-I");

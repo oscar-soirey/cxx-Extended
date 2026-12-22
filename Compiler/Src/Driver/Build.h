@@ -14,6 +14,7 @@ typedef struct {
     const char **include_dirs;
     size_t include_dir_n;
     const char *standard;
+    const char *dependency_file; /* -MF: written by translate, NULL when not asked for */
 } BuildOptions;
 
 void build_options_add_include(BuildOptions *o, const char *dir);
