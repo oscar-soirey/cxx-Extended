@@ -7,6 +7,8 @@ set "OUT=%~1"
 if "%OUT%"=="" set "OUT=%ROOT%..\cxxe.exe"
 for %%F in ("%OUT%") do set "OUTDIR=%%~dpF"
 
+if not exist "%OUTDIR%" mkdir "%OUTDIR%"
+
 REM The source list goes through a response file: it would not fit on a
 REM command line from a long path. gcc wants forward slashes there.
 set "RSP=%TEMP%\cxxe-sources-%RANDOM%.rsp"
