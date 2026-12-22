@@ -1,0 +1,2 @@
+#include <cstdlib>
+safe void f() { std::free(nullptr); } // error: 'free' is not allowed in safe code

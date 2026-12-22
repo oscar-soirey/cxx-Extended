@@ -1,0 +1,1 @@
+safe int* f() { return new int(3); } // error: 'new' is not allowed in safe code

@@ -1,0 +1,1 @@
+safe void f() { goto end; end:; } // error: 'goto' is not allowed in safe code

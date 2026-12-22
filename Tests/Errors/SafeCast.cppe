@@ -1,0 +1,1 @@
+safe long f(int& x) { return *(long*)&x; } // error: a cast to a pointer is not allowed in safe code

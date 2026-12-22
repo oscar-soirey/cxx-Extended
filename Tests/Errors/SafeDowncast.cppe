@@ -1,0 +1,2 @@
+struct A {}; struct B : A {};
+safe B& f(A& a) { return static_cast<B&>(a); } // error: use dynamic_cast
