@@ -5,6 +5,7 @@
  *
  *   match value {
  *       int:                 statements      type pattern; value is an int here
+ *       float, double:       statements      several types, one copy of the arm for each
  *       std::string if (c):  statements      type pattern with a guard
  *       case 1, 2:           statements      value pattern
  *       case 3 ... 9:         statements      inclusive range
@@ -26,6 +27,7 @@ typedef struct {
     size_t guard_a, guard_b; /* guard condition, TOK_NONE when absent */
     size_t body_a, body_b;   /* empty when body_a > body_b */
     int is_value, is_default;
+    int is_copy;             /* same source as the next arm, for another type */
 } Arm;
 
 /* Could a..b be a type? (names, templates, pointers, references) */
@@ -40,6 +42,16 @@ static int looks_like_type(const TokenVec *tv, size_t a, size_t b) {
         if (!tok_is_ident(tv, i) && !tok_is_any(tv, i, allowed)) return 0;
     }
     return 1;
+}
+
+/* One or several types separated by commas. */
+static int looks_like_types(const TokenVec *tv, size_t a, size_t b) {
+    size_t next = a, s, e, end = a;
+    while (tok_next_item(tv, &next, b, 1, &s, &e)) {
+        if (!looks_like_type(tv, s, e)) return 0;
+        end = e + 1;
+    }
+    return end == b + 1;
 }
 
 /* Reads the pattern starting at i. Returns the token after its `:` or `=>`,
@@ -74,7 +86,7 @@ static size_t read_pattern(const IR *ir, size_t i, size_t close, int expression,
         /* literals need no `case` */
         if (k == TK_NUMBER || k == TK_STRING || k == TK_CHAR || tok_is(tv, first, "true") || tok_is(tv, first, "false") ||
             tok_is(tv, first, "-") || tok_is(tv, first, "nullptr")) arm->is_value = 1;
-        else if (!arm->is_default && !looks_like_type(tv, arm->pat_a, arm->pat_b)) return TOK_NONE;
+        else if (!arm->is_default && !looks_like_types(tv, arm->pat_a, arm->pat_b)) return TOK_NONE;
     }
     return end + 1;
 }
@@ -109,8 +121,19 @@ static size_t collect_arms(const IR *ir, const IRNode *node, Arm **out) {
             if (tok_is(tv, arm.body_b, ";") || tok_is(tv, arm.body_b, ",")) arm.body_b--;
             if (arm.body_a > arm.body_b) ir_die_at(ir, body - 1, "missing value after '=>' in match");
         }
-        arms = (Arm *)xrealloc(arms, (n + 1) * sizeof(*arms));
-        arms[n++] = arm;
+        if (arm.is_value || arm.is_default) {
+            arms = (Arm *)xrealloc(arms, (n + 1) * sizeof(*arms));
+            arms[n++] = arm;
+        } else {
+            size_t next = arm.pat_a, last = arm.pat_b, a, b;
+            while (tok_next_item(tv, &next, last, 1, &a, &b)) {
+                arm.pat_a = a;
+                arm.pat_b = b;
+                arm.is_copy = b < last;
+                arms = (Arm *)xrealloc(arms, (n + 1) * sizeof(*arms));
+                arms[n++] = arm;
+            }
+        }
         i = j + 1;
     }
     *out = arms;
@@ -165,6 +188,16 @@ static void emit_condition(Emit *e, const Arm *arm, const char *name, unsigned i
 
 static int always_matches(const Arm *arm) { return arm->is_default && arm->guard_a == TOK_NONE; }
 
+/* A copy is written on one line, so that the lines of the output still match
+   those of the source. */
+static int begin_arm(Emit *e, const Arm *arm) {
+    int saved = e->one_line;
+    size_t i;
+    if (arm->is_copy) e->one_line = 1;
+    for (i = arm->body_a; i <= arm->body_b; ++i) if (e->ir->tokens.v[i].kind == TK_PP) e->one_line = saved; /* a directive needs its line */
+    return saved;
+}
+
 static void put_arm_trivia(Emit *e, const Arm *arm) {
     put_trivia(e, tok_is(&e->ir->tokens, arm->pat_a - 1, "case") ? arm->pat_a - 1 : arm->pat_a);
 }
@@ -173,6 +206,7 @@ static void emit_statement(Emit *e, const Arm *arms, size_t n, const char *name,
     size_t i;
     for (i = 0; i < n; ++i) {
         const Arm *arm = &arms[i];
+        int saved = begin_arm(e, arm);
         put_arm_trivia(e, arm);
         if (i) put(e, "else ");
         if (!always_matches(arm)) { put(e, "if ("); emit_condition(e, arm, name, id, simple); put(e, ") "); }
@@ -183,6 +217,7 @@ static void emit_statement(Emit *e, const Arm *arms, size_t n, const char *name,
             emit_range(e, arm->body_a, arm->body_b);
         }
         put(e, " }");
+        e->one_line = saved;
     }
 }
 
@@ -192,12 +227,14 @@ static void emit_expression(Emit *e, const Arm *arms, size_t n, const char *name
     size_t i;
     for (i = 0; i < n; ++i) {
         const Arm *arm = &arms[i];
+        int saved = begin_arm(e, arm);
         put_arm_trivia(e, arm);
         putf(e, "auto cxxe_v%u_%zu = [&]() -> decltype(auto) { ", id, i);
         emit_binding(e, arm, name, id, simple);
         put(e, tok_is(&e->ir->tokens, arm->body_a, "throw") ? "" : "return ");
         emit_range(e, arm->body_a, arm->body_b);
         put(e, "; };");
+        e->one_line = saved;
     }
     putf(e, " using cxxe_r%u = stde::detail::CommonResult<", id);
     for (i = 0; i < n; ++i) putf(e, "%sdecltype(cxxe_v%u_%zu())", i ? ", " : "", id, i);

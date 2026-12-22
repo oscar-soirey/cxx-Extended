@@ -52,7 +52,8 @@ static void put_source(Emit *e, size_t from, size_t to) {
 }
 
 void put_trivia(Emit *e, size_t i) {
-    if (i < e->ir->tokens.n) put(e, e->ir->tokens.v[i].trivia);
+    const char *t = i < e->ir->tokens.n ? e->ir->tokens.v[i].trivia : "";
+    put(e, e->one_line && *t ? " " : t);
 }
 
 const char *lambda_intro(const Emit *e, size_t tok) {
@@ -178,7 +179,7 @@ static int is_dynamic_type(const TokenVec *tv, size_t i) {
     static const char *const not_after[] = { ".", "->", "::", "?->", "int", "bool", "char", "float", "double", "long", "short", "unsigned", "auto", "goto", NULL };
     static const char *const after[] = { "&", "&&", "*", ">", ">>", ",", ")", "(", "{", "...", "const", "volatile", "[", NULL };
     if (!tok_is(tv, i, "dynamic")) return 0;
-    if (i > 0 && (tok_is_any(tv, i - 1, not_after) || tok_is_ident(tv, i - 1))) return 0;
+    if (i > 0 && (tok_is_any(tv, i - 1, not_after) || (tok_is_ident(tv, i - 1) && !tok_is(tv, i - 1, "match") && !tok_is(tv, i - 1, "defer")))) return 0;
     return tok_is_ident(tv, i + 1) || tok_is(tv, i + 1, "operator") || tok_is_any(tv, i + 1, after) || (i > 0 && tok_is(tv, i - 1, "="));
 }
 
@@ -214,16 +215,21 @@ static void copy_tokens(Emit *e, size_t a, size_t b) {
     for (i = a; i <= b; ++i) {
         const char *r = token_replacement(e, i);
         while (ins < e->insert_n && e->insert[ins].tok == i) {
-            put_source(e, from, (size_t)tv->v[i].byte_start);
+            if (!e->one_line) put_source(e, from, (size_t)tv->v[i].byte_start);
             from = (size_t)tv->v[i].byte_start;
             put(e, e->insert[ins++].text);
+        }
+        if (e->one_line) {
+            put(e, r ? r : tok_text(tv, i));
+            if (i < b) put_trivia(e, i + 1);
+            continue;
         }
         if (!r) continue;
         put_source(e, from, (size_t)tv->v[i].byte_start);
         put(e, r);
         from = (size_t)tv->v[i].byte_end;
     }
-    put_source(e, from, (size_t)tv->v[b].byte_end);
+    if (!e->one_line) put_source(e, from, (size_t)tv->v[b].byte_end);
 }
 
 void emit_range(Emit *e, size_t a, size_t b) {

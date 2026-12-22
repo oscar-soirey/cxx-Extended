@@ -47,6 +47,7 @@ typedef struct Emit {
     int dynamic_is_a_name; /* the file declares an enumerator called `dynamic` */
     int needs_runtime;
     char *registry;        /* namespace of this file's register_all(), or NULL */
+    int one_line;          /* comments and line breaks are written as a space */
     unsigned unique;       /* counter for generated names */
 } Emit;
 

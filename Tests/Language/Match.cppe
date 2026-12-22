@@ -90,6 +90,20 @@ int main() {
     CHECK((match value { int => add(b=value, a=1); default => 0; }) == 22);
     CHECK_THROWS(std::runtime_error, [](dynamic v) { return match v { std::string => 1; }; }(4));
 
+    // several types in one case: value has each of them in turn
+    std::string kinds;
+    for (dynamic v : std::vector<dynamic>{1, 2.5, "x", std::string("yz"), 'c'}) {
+        match v {
+            int, double: kinds += std::to_string(v * 2) + " "; // a comment
+            const char*, std::string if (std::string(v) != "x"):
+                kinds += std::string(v) + " ";
+            default: kinds += "? ";
+        }
+    }
+    CHECK(kinds == "2 5.000000 ? yz ? ");
+    CHECK((match dynamic(3L) { int, long => 1; float, double => 2; default => 3; }) == 1);
+    CHECK(__LINE__ == 105);
+
     // break belongs to the loop, not to match
     int stop = 0;
     for (;; ++stop) { match stop { case 3: break; default: continue; } }
