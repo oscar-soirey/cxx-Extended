@@ -68,6 +68,7 @@ static const char *kind_label(NodeKind k) {
 /* Documentation of CXXE built-ins                                            */
 /* ------------------------------------------------------------------------- */
 
+/* Markdown shown for the words of the language, NULL for the others. */
 static const char *builtin_doc(const char *word) {
     if (!strcmp(word, "register"))
         return "**@register** (native decorator)\n\nRegisters a class, struct, union or enum in the CXXE runtime: "
@@ -131,6 +132,7 @@ static void put_markdown(Str *out, const char *md, const LsUnit *u, size_t tok) 
     str_ch(out, '}');
 }
 
+/* Is the token in a `set { }`, where `value` has a meaning? */
 static int in_setter(const IR *ir, size_t tok) {
     size_t i;
     for (i = 0; i < ir->node_count; ++i)
@@ -138,6 +140,7 @@ static int in_setter(const IR *ir, size_t tok) {
     return 0;
 }
 
+/* Declaration and documentation of the symbol under the cursor. */
 void feature_hover(LsServer *s, LsDocument *d, const Json *params, Str *out) {
     LsUnit *u = &d->unit;
     const IR *ir = &u->ir;
@@ -222,6 +225,7 @@ static int include_target(LsServer *s, LsUnit *u, size_t tok, char **path) {
     return *path != NULL;
 }
 
+/* On an #include, opens the file. */
 void feature_definition(LsServer *s, LsDocument *d, const Json *params, Str *out) {
     LsUnit *u = &d->unit;
     size_t tok = cursor_token(d, params), a, b;
@@ -254,6 +258,7 @@ static size_t occurrences_at(LsServer *s, LsDocument *d, const Json *params, LsO
     return sym_occurrences(s, sym, occ);
 }
 
+/* Every use of the symbol, in all the files of the project. */
 void feature_references(LsServer *s, LsDocument *d, const Json *params, Str *out) {
     LsOcc *occ;
     LsSymbol sym;
@@ -272,6 +277,7 @@ void feature_references(LsServer *s, LsDocument *d, const Json *params, Str *out
     free(occ);
 }
 
+/* Uses of the symbol in the current document. */
 void feature_highlight(LsServer *s, LsDocument *d, const Json *params, Str *out) {
     LsOcc *occ = NULL;
     LsSymbol sym;
@@ -310,6 +316,8 @@ static int valid_identifier(const char *s) {
     return 1;
 }
 
+/* Changes every use of the symbol. For a parameter, that includes the
+   `name=` of the calls. */
 int feature_rename(LsServer *s, LsDocument *d, const Json *params, Str *out, const char **error) {
     const char *new_name = json_str(params, "newName");
     LsOcc *occ;
@@ -368,6 +376,8 @@ static int item_seen(Items *it, const char *label) {
     return 0;
 }
 
+/* Adds a completion. The first proposal of a name wins, so the closest
+   declarations are added first. `sort` orders the list. */
 static void item(Items *it, const char *label, int kind, const char *detail, const char *doc, const char *insert, const char *sort) {
     char num[16];
     if (!label || !*label || item_seen(it, label)) return;
@@ -554,6 +564,7 @@ static size_t call_candidates(LsServer *s, LsUnit *u, size_t callee_tok, Callabl
     return n;
 }
 
+/* Inside a call: `name=` for each parameter that was not given yet. */
 static void named_argument_items(Items *it, LsServer *s, LsUnit *u, size_t callee_tok) {
     Callable *c;
     size_t n = call_candidates(s, u, callee_tok, &c), i;
@@ -580,6 +591,7 @@ static void named_argument_items(Items *it, LsServer *s, LsUnit *u, size_t calle
     free(c);
 }
 
+/* After `@`: the native decorators and the custom ones that are visible. */
 static void decorator_items(Items *it, LsUnit *u) {
     size_t i;
     for (i = 0; NATIVE_DECORATORS[i]; ++i)
@@ -594,6 +606,7 @@ static void decorator_items(Items *it, LsUnit *u) {
     }
 }
 
+/* After `stde::`. */
 static void stde_items(Items *it) {
     static const char *const fns[][2] = {
         { "factory_new", "FactoryResult factory_new(std::string_view name) — new instance of a @register class" },
@@ -622,6 +635,8 @@ static void stde_items(Items *it) {
     for (i = 0; fns[i][0]; ++i) item(it, fns[i][0], CK_FUNCTION, fns[i][1], NULL, NULL, "0");
 }
 
+/* What is proposed depends on what precedes the cursor: `@`, `.` or `->`,
+   `::`, or nothing special. */
 void feature_completion(LsServer *s, LsDocument *d, const Json *params, Str *out) {
     LsUnit *u = &d->unit;
     const IR *ir = &u->ir;
@@ -725,6 +740,8 @@ void feature_completion(LsServer *s, LsDocument *d, const Json *params, Str *out
 /* Signature help                                                             */
 /* ------------------------------------------------------------------------- */
 
+/* Parameters of the function being called, with the current one highlighted,
+   even when it is given by name. */
 void feature_signature_help(LsServer *s, LsDocument *d, const Json *params, Str *out) {
     LsUnit *u = &d->unit;
     const IR *ir = &u->ir;
@@ -812,6 +829,7 @@ static int outline_kind(NodeKind k) {
 
 static void outline_children(LsUnit *u, int64_t parent, Str *out, int *first);
 
+/* A symbol and, inside it, its members. */
 static void outline_node(LsUnit *u, int64_t id, Str *out, int *first) {
     const IR *ir = &u->ir;
     const IRNode *n = &ir->nodes[id];
@@ -875,6 +893,7 @@ static int contains_ci(const char *hay, const char *needle) {
     return 0;
 }
 
+/* Search by name in all the files. */
 void feature_workspace_symbols(LsServer *s, const Json *params, Str *out) {
     const char *query = json_str(params, "query");
     LsUnit **units;
@@ -974,6 +993,9 @@ static void mark_local_cb(void *ctx, size_t tok) {
     tc->mod[tok] = 1;
 }
 
+/* Colours that need the analysis: properties, parameters, local variables,
+   types, decorators. Each token is encoded relative to the previous one, as
+   the protocol requires. */
 void feature_semantic_tokens(LsServer *s, LsDocument *d, const Json *params, Str *out) {
     LsUnit *u = &d->unit;
     const IR *ir = &u->ir;
@@ -1095,6 +1117,7 @@ void feature_semantic_tokens(LsServer *s, LsDocument *d, const Json *params, Str
 /* Include links and generated C++                                            */
 /* ------------------------------------------------------------------------- */
 
+/* Makes the #include lines clickable. */
 void feature_document_links(LsServer *s, LsDocument *d, const Json *params, Str *out) {
     LsUnit *u = &d->unit;
     size_t i, n;
@@ -1126,6 +1149,7 @@ void feature_document_links(LsServer *s, LsDocument *d, const Json *params, Str 
     str_ch(out, ']');
 }
 
+/* cxxe/generatedCpp, specific to this server: the C++ of the document. */
 void feature_generated_cpp(LsServer *s, LsDocument *d, const Json *params, Str *out) {
     (void)s; (void)params;
     str_put(out, "{\"text\":");
