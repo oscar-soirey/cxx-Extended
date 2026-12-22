@@ -17,6 +17,7 @@
 #include <cstdio>
 #include <functional>
 #include <iterator>
+#include <locale>
 #include <memory>
 #include <mutex>
 #include <new>
@@ -237,6 +238,7 @@ std::string to_text(const T& value) {
     else {
         static_assert(detail::is_streamable<V>::value, "this type cannot be converted to text: define operator<<(std::ostream&, const T&)");
         std::ostringstream out;
+        out.imbue(std::locale::classic());
         out << value;
         return out.str();
     }
@@ -275,25 +277,31 @@ std::string format_value(const T& value, std::string_view spec) {
     std::string text;
     using V = std::decay_t<T>;
     constexpr bool numeric = std::is_arithmetic_v<V> && !std::is_same_v<V, bool> && !std::is_same_v<V, char>;
+    // the letters that make sense for this type
+    const std::string_view types = numeric ? (std::is_integral_v<V> ? "dxXobBfFeEgG%" : "fFeEgG%") : "s";
+    if (type && types.find(type) == std::string_view::npos)
+        throw std::invalid_argument("CXXE: the format '" + std::string(spec) + "' does not apply to this type of value");
     if constexpr (numeric) {
         std::ostringstream out;
+        out.imbue(std::locale::classic());
+        if (type == 'X' || type == 'E' || type == 'F' || type == 'G') out << std::uppercase;
+        if (type == 'E' || type == 'F' || type == 'G') type = static_cast<char>(type - 'A' + 'a');
         const bool negative = value < V(0);
         if (type == 'x' || type == 'X' || type == 'o') {
             if constexpr (std::is_integral_v<V>) {
                 using U = std::make_unsigned_t<V>;
                 const U magnitude = negative ? static_cast<U>(U(0) - static_cast<U>(value)) : static_cast<U>(value);
                 out << (type == 'o' ? std::oct : std::hex);
-                if (type == 'X') out << std::uppercase;
                 if (alternate) out << std::showbase;
                 out << static_cast<unsigned long long>(magnitude);
             } else throw std::invalid_argument("CXXE: this format needs an integer");
-        } else if (type == 'b') {
+        } else if (type == 'b' || type == 'B') {
             if constexpr (std::is_integral_v<V>) {
                 using U = std::make_unsigned_t<V>;
                 U magnitude = negative ? static_cast<U>(U(0) - static_cast<U>(value)) : static_cast<U>(value);
                 std::string digits;
                 do { digits.insert(digits.begin(), static_cast<char>('0' + static_cast<int>(magnitude & 1))); magnitude = static_cast<U>(magnitude >> 1); } while (magnitude != 0);
-                out << (alternate ? "0b" : "") << digits;
+                out << (alternate ? (type == 'b' ? "0b" : "0B") : "") << digits;
             } else throw std::invalid_argument("CXXE: this format needs an integer");
         } else {
             const long double magnitude = negative ? -static_cast<long double>(value) : static_cast<long double>(value);
@@ -312,7 +320,8 @@ std::string format_value(const T& value, std::string_view spec) {
         }
         const std::string prefix = negative ? "-" : sign == '+' ? "+" : sign == ' ' ? " " : "";
         text = out.str();
-        if (zero && !align && prefix.size() + text.size() < width) text.insert(0, width - prefix.size() - text.size(), '0');
+        const std::size_t base = alternate && (type == 'x' || type == 'X' || type == 'b' || type == 'B') ? 2 : 0; // the zeros go after 0x
+        if (zero && !align && prefix.size() + text.size() < width) text.insert(base, width - prefix.size() - text.size(), '0');
         text.insert(0, prefix);
         if (!align) align = '>';
     } else {
