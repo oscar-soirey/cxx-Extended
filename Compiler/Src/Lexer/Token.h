@@ -35,6 +35,7 @@ typedef struct {
     uint64_t byte_end;
     char *trivia;   /* exact whitespace/comments before token */
     char *text;     /* exact token bytes */
+    int own;        /* first token of a declaration marked `own` (see Parser/ParseOwn.c) */
     uint64_t match; /* index of the matching bracket for ( ) [ ] { }, or TOKEN_NO_MATCH */
 } Token;
 

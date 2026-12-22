@@ -103,7 +103,13 @@ size_t parse_property(Parser *p, size_t a, size_t b, const ClassScope *cls);
 /* Parser.c */
 void parse_items(Parser *p, size_t a, size_t b, int64_t parent, ClassScope *cls);
 
+/* ParseOwn.c */
+/* Removes the words `own`, once: see Token.own. */
+void take_own_words(IR *ir);
+
 /* ParseSafe.c */
+/* Does the file define this name as a macro? */
+int is_macro_name(const TokenVec *tv, const char *name);
 /* `safe` or `unsafe` in front of the declaration at i + 1: returns its node,
    whose tok_b must be set to the end of the declaration, or -1. */
 int64_t parse_safe_declaration(Parser *p, size_t i, size_t b, int64_t parent, const ClassScope *cls);

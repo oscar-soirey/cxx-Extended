@@ -96,6 +96,7 @@ void parse_parameters(Parser *p, int64_t fn, size_t a, size_t b) {
         pn = ir_add_node(p->ir, N_PARAM_DECL, s, e, fn);
         infer_decl_name_type(p, s, e, pn);
         if (p->ir->nodes[pn].flags & NF_HAS_INITIALIZER) p->ir->nodes[pn].flags |= NF_PARAM_HAS_DEFAULT;
+        if (tv->v[s].own) p->ir->nodes[pn].flags |= NF_OWN;
         ir_add_child(p->ir, fn, pn);
     }
 }
@@ -321,10 +322,12 @@ size_t parse_function(Parser *p, size_t a, size_t b, int64_t parent, const Class
 
 /* T a = 1, *b, c[3]; gives one node per variable. */
 void parse_variable(Parser *p, size_t a, size_t end, int64_t parent, const ClassScope *cls) {
+    static const char *const prefixes[] = { "static", "inline", "extern", "thread_local", "mutable", "constexpr", "const", NULL };
     const TokenVec *tv = &p->ir->tokens;
     size_t last = str_eq(pt(p, end), ";") && end > a ? end - 1 : end, next = a, s, e;
     char *type = NULL;
-    int first = 1;
+    int first = 1, own = tv->v[a].own;
+    for (s = a; !own && s < last && tok_is_any(tv, s, prefixes); ++s) own = tv->v[s + 1].own; /* static own T x; */
     while (tok_next_item(tv, &next, last, 0, &s, &e)) {
         int64_t n = ir_add_node(p->ir, cls ? N_FIELD_DECL : N_VAR_DECL, s, next > last ? end : e, parent);
         if (first) {
@@ -342,6 +345,7 @@ void parse_variable(Parser *p, size_t a, size_t end, int64_t parent, const Class
             } else node_set_value_range(p, n, s, e);
         }
         if (cls) mark_access(p->ir, n, cls->access);
+        if (own) p->ir->nodes[n].flags |= NF_OWN;
         ir_add_child(p->ir, parent, n);
         if (first) parser_apply_pending(p, n);
         add_expr_nodes(p, n, s, e);
