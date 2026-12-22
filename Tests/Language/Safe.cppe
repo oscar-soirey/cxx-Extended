@@ -2,8 +2,10 @@
 #include "check.hpp"
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -115,6 +117,23 @@ safe int stack_of_pointers(Node& root) {
     return total + (int)at + (int)seen.size();
 }
 
+safe int threads(const std::vector<int>& v) {
+    std::vector<int> squares(v.size());
+    std::atomic<int> count{0};
+    std::vector<int> small;
+    std::mutex mutex;
+    parallel for (int i = 0; i < (int)v.size(); ++i) {
+        const int square = v[i] * v[i];
+        squares[i] = square;
+        ++count;
+        if (square < 5) lock (mutex) { small.push_back(square); }
+    }
+    auto total = spawn { int sum = 0; for (int x : squares) sum += x; return sum; };
+    const int result = total.get();
+    squares.clear();
+    return result * 100 + count * 10 + (int)small.size();
+}
+
 int mixed(std::vector<int>& v) {
     static int numbers[2] = {2, 3};
     int* raw = numbers;             // ordinary C++
@@ -157,7 +176,7 @@ int main() {
     CHECK_THROWS(stde::SafetyError, element(v, -1));
     try { element(v, 7); } catch (const stde::SafetyError& e) {
         std::string what = e.what();
-        CHECK(what.find("index 7 is out of range (size 3)") != std::string::npos && what.find("Safe.cppe:14") != std::string::npos);
+        CHECK(what.find("index 7 is out of range (size 3)") != std::string::npos && what.find("Safe.cppe:16") != std::string::npos);
     }
     Node node;
     CHECK(through(&node) == 1 && deref(std::make_unique<int>(5)) == 5 && maybe(4) == 5);
@@ -173,6 +192,7 @@ int main() {
     Node second;
     second.next = std::make_unique<Node>();
     CHECK(stack_of_pointers(second) == 2 + 1 + 1);
+    CHECK(threads({1, 2, 3}) == 1432);
     CHECK(mixed(v) == 4);
     CHECK_THROWS(stde::SafetyError, mixed(none));
     Buffer buffer;
