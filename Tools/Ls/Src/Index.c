@@ -47,6 +47,7 @@ static LsIndexFile *find_file(LsServer *s, const char *path) {
     return NULL;
 }
 
+/* Reads the file again if it changed on the disk since the last time. */
 static LsIndexFile *touch_file(LsServer *s, const char *path, int external) {
     LsIndexFile *f = find_file(s, path);
     long long mt = file_mtime(path);
@@ -82,6 +83,8 @@ static int skipped_directory(const char *name) {
     return 0;
 }
 
+/* Looks for the C++Extended files of the workspace. `budget` limits their
+   number. */
 static void scan_dir(LsServer *s, const char *dir, int depth, size_t *budget) {
     if (depth > 12 || !*budget) return;
 #ifdef _WIN32
@@ -128,6 +131,7 @@ static void scan_dir(LsServer *s, const char *dir, int depth, size_t *budget) {
 #endif
 }
 
+/* Brings the index up to date with the disk, and forgets the deleted files. */
 void index_refresh(LsServer *s) {
     size_t i, j, budget = 3000;
     for (i = 0; i < s->file_n; ++i) s->files[i]->seen = 0;
