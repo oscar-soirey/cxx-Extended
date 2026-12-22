@@ -37,6 +37,8 @@ static int at_operand_start(const TokenVec *tv, size_t i) {
 /* Calls                                                                      */
 /* ------------------------------------------------------------------------- */
 
+/* `name = value` is a N_NAMED_ARG, whether or not the function has such a
+   parameter: Sema/NamedArgs.c decides. */
 static void parse_call_arguments(Parser *p, int64_t call, size_t a, size_t b) {
     const TokenVec *tv = &p->ir->tokens;
     size_t next = a, s, e;
@@ -211,6 +213,7 @@ static void parse_named_lambda(Parser *p, int64_t parent, size_t i, size_t b) {
 /* Null safety: a?->b and a ?? b                                              */
 /* ------------------------------------------------------------------------- */
 
+/* One node for the whole chain a?->b?->c, up to the value of an assignment. */
 static void parse_null_safe(Parser *p, int64_t parent, size_t i, size_t a, size_t b) {
     const TokenVec *tv = &p->ir->tokens;
     size_t start, end;
@@ -235,6 +238,7 @@ static int binds_tighter(const TokenVec *tv, size_t i) {
     return tok_is_any(tv, i, ops);
 }
 
+/* After an operand, `-` or `*` is a binary operator. */
 static int is_operand_end(const TokenVec *tv, size_t i) {
     uint32_t k = i < tv->n ? tv->v[i].kind : TK_EOF;
     return tok_is_ident(tv, i) || k == TK_NUMBER || k == TK_STRING || k == TK_CHAR || k == TK_INTERP_END ||
@@ -247,6 +251,8 @@ static int is_prefix_op(const TokenVec *tv, size_t i) {
     return tok_is_any(tv, i, ops);
 }
 
+/* Start of the left operand of `??`: goes back over the operators that bind
+   tighter. */
 static size_t coalesce_left(const TokenVec *tv, size_t last, size_t first) {
     size_t s = tok_postfix_start(tv, last, first);
     for (;;) {
@@ -257,6 +263,7 @@ static size_t coalesce_left(const TokenVec *tv, size_t last, size_t first) {
     }
 }
 
+/* End of its right operand, `??` included since it is right-associative. */
 static size_t coalesce_right(const TokenVec *tv, size_t i, size_t b) {
     if (tok_is(tv, i, "throw")) return tok_expr_end(tv, i, b);
     for (;;) {
@@ -274,6 +281,7 @@ static size_t coalesce_right(const TokenVec *tv, size_t i, size_t b) {
     }
 }
 
+/* a ?? b ?? c gives two nodes: the whole, and `b ?? c`. */
 static void parse_coalesce(Parser *p, int64_t parent, size_t i, size_t a, size_t b) {
     const TokenVec *tv = &p->ir->tokens;
     size_t left;
@@ -303,6 +311,8 @@ static void parse_coalesce(Parser *p, int64_t parent, size_t i, size_t a, size_t
 /* Scan                                                                       */
 /* ------------------------------------------------------------------------- */
 
+/* From `$"...{` to the matching `}..."`. Its expressions are parsed by the
+   caller. */
 static void parse_interp_string(Parser *p, int64_t parent, size_t i, size_t b) {
     const TokenVec *tv = &p->ir->tokens;
     size_t j;
@@ -317,6 +327,9 @@ static void parse_interp_string(Parser *p, int64_t parent, size_t i, size_t b) {
     ir_add_child(p->ir, parent, n);
 }
 
+/* Goes through code token by token and creates a node for each construct.
+   Nested constructs are found naturally: the scan continues inside the node
+   it has just created. */
 void add_expr_nodes(Parser *p, int64_t parent, size_t a, size_t b) {
     const TokenVec *tv = &p->ir->tokens;
     size_t i;
