@@ -26,6 +26,7 @@ typedef struct {
 
 typedef struct { char message[600]; unsigned line; } FirstError;
 
+/* Diagnostic hook: keeps the message instead of printing it. */
 static void remember_error(void *ctx, int severity, const char *path, unsigned line, unsigned column, const char *message) {
     FirstError *e = (FirstError *)ctx;
     (void)path;
@@ -166,6 +167,7 @@ static int has_one_of(const char *path, const char *const *extensions) {
 static const char *const source_extensions[] = { ".cpp", ".cc", ".cxx", NULL };
 static const char *const header_extensions[] = { ".hpp", ".h", NULL };
 
+/* Checks, renames, and updates the build files. */
 static void migrate_file(Migration *m, const char *given) {
     char *file = normalize_path0(given), *new_file;
     const char *dot = strrchr(file, '.');
@@ -198,6 +200,8 @@ static void migrate_listed(void *ctx, const char *path) {
     if (has_one_of(path, source_extensions) || (m->headers && has_one_of(path, header_extensions))) migrate_file(m, path);
 }
 
+/* In a directory, headers are only migrated with --headers: moving a header
+   concerns every file that includes it. */
 int cxxe_migrate(int argc, char **argv, const BuildOptions *o) {
     Migration m;
     int i, given = 0;
