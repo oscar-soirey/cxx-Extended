@@ -130,7 +130,7 @@ static int declaration_shape_kind(NodeKind k) {
     case N_CLASS: case N_STRUCT: case N_UNION: case N_ENUM: case N_ENUMERATOR:
     case N_TEMPLATE: case N_FIELD_DECL: case N_PROPERTY: case N_PROPERTY_GET: case N_PROPERTY_SET:
     case N_FUNCTION: case N_METHOD: case N_CONSTRUCTOR: case N_DESTRUCTOR: case N_OPERATOR_FUNCTION:
-    case N_PARAM_DECL:
+    case N_PARAM_DECL: case N_USING_DECL: case N_TYPEDEF:
         return 1;
     default:
         return 0;
@@ -145,7 +145,8 @@ static int64_t clone_declaration_shape(IR *dst, const IR *src, int64_t src_id, i
     int64_t c;
     /* Keep access bits; drop semantic flags (registration...) that belong to
        the header's own translation. */
-    dst->nodes[n].flags = (orig->flags & (NF_ACCESS_MASK | NF_PARAM_HAS_DEFAULT)) | NF_EXTERNAL_DECL;
+    dst->nodes[n].flags = (orig->flags & (NF_ACCESS_MASK | NF_PARAM_HAS_DEFAULT | NF_HAS_INITIALIZER | NF_ARRAY | NF_FORWARD_DECL |
+                                          NF_PROPERTY_COMPUTED | NF_ENUM_SCOPED)) | NF_EXTERNAL_DECL;
     dst->nodes[n].aux = UINT64_MAX;
     node_set_name(dst, n, orig->name);
     node_set_qualified(dst, n, orig->qualified);
@@ -184,11 +185,12 @@ static int64_t clone_ir_subtree(IR *dst, const IR *src, int64_t src_id, int64_t 
    arguments, default values). Nested ones come with their outermost owner.
    Imported nodes are flagged NF_EXTERNAL_DECL and own no local tokens. */
 static int importable_kind(NodeKind k) {
-    return k == N_CUSTOM_DECORATOR || k == N_CLASS || k == N_STRUCT || k == N_UNION ||
-           k == N_FUNCTION || k == N_METHOD || k == N_CONSTRUCTOR || k == N_OPERATOR_FUNCTION;
+    return k == N_CUSTOM_DECORATOR || k == N_CLASS || k == N_STRUCT || k == N_UNION || k == N_ENUM ||
+           k == N_FUNCTION || k == N_METHOD || k == N_CONSTRUCTOR || k == N_OPERATOR_FUNCTION ||
+           k == N_USING_DECL || k == N_TYPEDEF;
 }
 
-static void import_declarations(IR *dst, const IR *src) {
+void import_declarations(IR *dst, const IR *src) {
     size_t i;
     for (i = 0; i < src->node_count; ++i) {
         const IRNode *orig = &src->nodes[i];
@@ -205,7 +207,7 @@ static void import_declarations(IR *dst, const IR *src) {
 }
 
 static void discover_one_include(IR *dst, const char *current_file, const char *raw, IncludeContext *ctx, IRNode *include_node,
-                                 const IR *loc_ir, uint64_t loc_tok) {
+                                 const IR *loc_ir, uint64_t loc_tok, int warn_missing) {
     char *name = NULL, *resolved = NULL;
     int angled = 0, next = 0;
     IR hdr;
@@ -214,8 +216,11 @@ static void discover_one_include(IR *dst, const char *current_file, const char *
     resolved = resolve_include_path0(current_file, name, angled, ctx);
     if (!resolved) {
         if (!angled) {
-            if (loc_ir) ir_die_at(loc_ir, loc_tok, "cannot find include file \"%s\"", name ? name : "");
-            die("cannot resolve include \"%s\" included from '%s'", name ? name : "", current_file);
+            /* Only CXXE headers must be found: the C++ compiler may know
+               include directories that cxxe was not given. */
+            const char *dot = strrchr(name, '.');
+            if (dot && strcmp(dot, ".hppe") == 0) ir_die_at(loc_ir, loc_tok, "cannot find include file \"%s\"", name);
+            if (warn_missing) ir_warn_at(loc_ir, loc_tok, "include file \"%s\" not found: its declarations are unknown to cxxe (add -I <dir>)", name);
         }
         free(name);
         return; /* system/SDK angle include: intentionally opaque to CXXE */
@@ -241,7 +246,7 @@ static void discover_includes_recursive(IR *dst, const char *current_file, Inclu
     for (i = 0; i < dst->node_count; ++i) {
         const IRNode *n = &dst->nodes[i];
         if ((n->kind != N_INCLUDE && n->kind != N_IMPORT) || !n->value) continue;
-        discover_one_include(dst, current_file, n->value, ctx, (IRNode *)n, dst, n->first_tok);
+        discover_one_include(dst, current_file, n->value, ctx, (IRNode *)n, dst, n->first_tok, 0);
     }
 }
 
@@ -266,34 +271,10 @@ size_t import_included_declarations(IR *dst, const IR *scan, const char *main_pa
     for (i = 0; i < scan->node_count; ++i) {
         const IRNode *n = &scan->nodes[i];
         if ((n->kind != N_INCLUDE && n->kind != N_IMPORT) || !n->value) continue;
-        discover_one_include(dst, main_path, n->value, &ctx, NULL, scan, n->first_tok);
+        discover_one_include(dst, main_path, n->value, &ctx, NULL, scan, n->first_tok, 1);
     }
     include_ctx_free(&ctx);
     return dst->node_count - before;
-}
-
-void discover_included_decorators(IR *ir, const char *main_path, const char *const *include_dirs, size_t include_dir_n) {
-    IncludeContext ctx;
-    size_t i;
-    memset(&ctx, 0, sizeof(ctx));
-    for (i = 0; i < include_dir_n; ++i) include_add_dir(&ctx, include_dirs[i]);
-
-    /* Standard headers are always searched from the directory containing the
-       CXXE executable. This is deliberately independent from the process
-       working directory and from the location of the current .cppe file. */
-    if (g_cxxe_executable_dir) {
-        char *stde_dir = path_join0(g_cxxe_executable_dir, "stde");
-        include_add_dir(&ctx, stde_dir);
-        free(stde_dir);
-    }
-
-    {
-        char *root = normalize_path0(main_path);
-        include_mark_visited(&ctx, root);
-        free(root);
-    }
-    discover_includes_recursive(ir, main_path, &ctx);
-    include_ctx_free(&ctx);
 }
 
 /* Resolves an include directive's text (`#include "x"` or `<x>`) as the
