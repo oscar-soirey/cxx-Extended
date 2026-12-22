@@ -1,2 +1,7 @@
 # Shell scripts must keep LF endings (Git Bash on Windows)
 *.sh text eol=lf
+
+# GitHub: C++Extended is highlighted and counted as C++
+*.cppe linguist-language=C++
+*.hppe linguist-language=C++
+*.he linguist-language=C++
