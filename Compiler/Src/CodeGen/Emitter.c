@@ -95,7 +95,7 @@ static int has_emitter(const IR *ir, const IRNode *n) {
     if ((n->flags & NF_EXTERNAL_DECL) || n->first_tok > n->last_tok || n->last_tok >= ir->tokens.n) return 0;
     switch (n->kind) {
     case N_DECORATOR: case N_CUSTOM_DECORATOR: case N_PROPERTY: case N_GET_MEMBER: case N_MATCH_STMT:
-    case N_DEFER_STMT: case N_NULL_SAFE: case N_COALESCE: case N_INTERP_STRING:
+    case N_DEFER_STMT: case N_NULL_SAFE: case N_COALESCE: case N_INTERP_STRING: case N_SAFE: case N_SAFE_CHECK:
         return 1;
     case N_INCLUDE:
         return includes_cxxe_header(n);
@@ -125,6 +125,7 @@ static void emit_node(Emit *e, const IRNode *n) {
     case N_FUNC_CALL: if (is_factory_call(n)) emit_factory_call(e, n); else emit_named_call(e, n); break;
     default: break; /* decorators: CXXE-only syntax disappears */
     }
+    case N_SAFE_CHECK: emit_safe_check(e, n); break;
 }
 
 static const IR *g_sort_ir; /* qsort has no context argument */
@@ -139,6 +140,9 @@ static int compare_nodes(const void *pa, const void *pb) {
 
 void emit_init(Emit *e, const IR *ir, Str *out) {
     size_t i;
+    /* a check applies to the result of another construct on the same tokens */
+    if ((a->kind == N_SAFE_CHECK) != (b->kind == N_SAFE_CHECK)) return a->kind == N_SAFE_CHECK ? -1 : 1;
+    if (a->kind == N_SAFE_CHECK && a->aux != b->aux) return a->aux < b->aux ? -1 : 1;
     memset(e, 0, sizeof(*e));
     e->ir = ir;
     e->out = out;
@@ -237,14 +241,25 @@ void emit_range(Emit *e, size_t a, size_t b) {
     if (a > b || b >= e->ir->tokens.n) return;
     for (k = first_node_from(e, a); k < e->order_n; ++k) {
         const IRNode *n = &e->ir->nodes[e->order[k]];
+/* Emits the k-th node of e->order. */
+static void emit_ordered(Emit *e, size_t k) {
+    const IRNode *n = &e->ir->nodes[e->order[k]];
+    size_t floor = e->floor;
+    /* a check covers the same tokens as the expression it wraps */
+    if (n->kind == N_SAFE_CHECK) e->floor = k + 1;
+    emit_node(e, n);
+    e->floor = floor;
+}
+
         size_t first = (size_t)n->first_tok, last = (size_t)n->last_tok;
         if (first > b) break;
         if (first < cursor || last > b) continue; /* inside a node already emitted, or wider than the range */
         if (first > cursor) { copy_tokens(e, cursor, first - 1); put_trivia(e, first); }
-        emit_node(e, n);
+        emit_ordered(e, k);
         cursor = last + 1;
         if (cursor <= b) put_trivia(e, cursor);
     }
+        if (n->kind == N_SAFE_CHECK && (k < e->floor || e->no_checks)) continue;
     if (cursor <= b) copy_tokens(e, cursor, b);
 }
 
@@ -328,7 +343,7 @@ static void emit_file_range(Emit *e, LineSync *ls, size_t a, size_t b) {
         size_t first = (size_t)n->first_tok, last = (size_t)n->last_tok;
         if (first < cursor || last > b) continue;
         if (first > cursor) { copy_tokens(e, cursor, first - 1); put_trivia(e, first); }
-        emit_node(e, n);
+        emit_ordered(e, k);
         line_sync(ls, e->out, (size_t)e->ir->tokens.v[last].byte_end);
         cursor = last + 1;
         if (cursor <= b) put_trivia(e, cursor);
