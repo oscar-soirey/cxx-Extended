@@ -43,6 +43,7 @@ size_t find_matching(Parser *p, size_t open_i, size_t end) {
     return m;
 }
 
+/* The `;` or `}` that ends the statement, ignoring those inside brackets. */
 size_t find_stmt_end(Parser *p, size_t i, size_t end) {
     for (; i < end; ++i) {
         const char *t = pt(p, i);
@@ -55,6 +56,7 @@ size_t find_stmt_end(Parser *p, size_t i, size_t end) {
     return end ? end - 1 : 0;
 }
 
+/* Source text of a..b, comments included, except those in front of a. */
 char *token_range_text(Parser *p, size_t a, size_t b) {
     Str s;
     size_t i;
@@ -68,6 +70,7 @@ char *token_range_text(Parser *p, size_t a, size_t b) {
     return str_take(&s);
 }
 
+/* `a :: b<int>` -> "a::b" */
 char *join_qualified(Parser *p, size_t a, size_t b) {
     Str s;
     size_t i;
@@ -85,6 +88,7 @@ char *join_qualified(Parser *p, size_t a, size_t b) {
     return str_take(&s);
 }
 
+/* Name with the namespaces and classes around the current position. */
 char *scope_qualified(Parser *p, const char *name) {
     Str s;
     size_t i;
@@ -100,6 +104,7 @@ char *scope_qualified(Parser *p, const char *name) {
     return str_take(&s);
 }
 
+/* Enters a namespace or a class; scope_pop leaves it. */
 void scope_push(Parser *p, const char *name) {
     if (!name || !*name) return;
     if (p->scope_n == p->scope_cap) {
