@@ -113,6 +113,7 @@ static int at_directive(const Lexer *lx) {
     return 1;
 }
 
+/* A preprocessor directive is a single token, with its continuation lines. */
 static void lex_directive(Lexer *lx) {
     int line_comment = 0;
     while (lx->i < lx->n && peek(lx, 0) != '\n') {
@@ -160,6 +161,8 @@ static void lex_literal_suffix(Lexer *lx) {
     if (is_ident_start_c(peek(lx, 0))) while (is_ident_continue_c(peek(lx, 0))) advance(lx, 1);
 }
 
+/* C++ numbers: 1'000, 0x1p-3, 1.5e+3f. Precise validation is left to the C++
+   compiler. */
 static void lex_number(Lexer *lx) {
     size_t start = lx->i;
     while (lx->i < lx->n) {
@@ -194,6 +197,7 @@ static uint32_t lex_interp_text(Lexer *lx, int first) {
     return first ? TK_STRING : TK_INTERP_END;
 }
 
+/* Reads one token. The longest operator wins: `?->` before `?`. */
 static uint32_t lex_token(Lexer *lx) {
     unsigned char c = peek(lx, 0);
     size_t prefix;
@@ -239,6 +243,8 @@ static char *copy_bytes(const Lexer *lx, size_t from, size_t to) {
     return xstrndup0((const char *)lx->src + from, to - from);
 }
 
+/* The last token is TK_EOF; its trivia holds what follows the last real
+   token. */
 void lex_cpp(const uint8_t *src, size_t n, TokenVec *out) {
     Lexer lx;
     memset(&lx, 0, sizeof(lx));
@@ -300,6 +306,8 @@ typedef struct {
     size_t saved_n;
 } IfState;
 
+/* Fills token.match, so that tok_match is immediate. In `#if A ( #else (
+   #endif )`, only one branch counts: the state is restored at each branch. */
 void tokens_link_brackets(TokenVec *tv) {
     IndexStack open;
     IfState *ifs = NULL;
