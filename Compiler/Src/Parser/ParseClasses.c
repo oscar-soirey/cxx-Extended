@@ -28,6 +28,7 @@ int property_has_get(const IR *ir, const IRNode *prop) { return property_child_k
 
 int property_has_set(const IR *ir, const IRNode *prop) { return property_child_kind(ir, prop, N_PROPERTY_SET) >= 0; }
 
+/* get { ... } or set { ... }. Returns its last token. */
 static void parse_accessor(Parser *p, int64_t prop, size_t a, size_t close) {
     NodeKind kind = str_eq(pt(p, a), "get") ? N_PROPERTY_GET : N_PROPERTY_SET;
     int64_t n;
@@ -79,6 +80,8 @@ size_t parse_property(Parser *p, size_t a, size_t b, const ClassScope *cls) {
     return close;
 }
 
+/* A property that wraps a variable needs one with its name in the same
+   class. */
 static void validate_class_properties(const IR *ir, int64_t cls) {
     int64_t c, f;
     for (c = ir->nodes[cls].first_child; c >= 0; c = ir->nodes[c].next_sibling) {
@@ -123,6 +126,9 @@ static size_t parse_trailing_declarators(Parser *p, size_t close, size_t b, int6
     return end;
 }
 
+/* class, struct or union: records the bases, then parses the members with
+   parse_items. Returns TOK_NONE when `struct X` is only a type in a
+   declaration. */
 size_t parse_class(Parser *p, size_t a, size_t b, int64_t parent, const ClassScope *outer) {
     const TokenVec *tv = &p->ir->tokens;
     NodeKind kind = str_eq(pt(p, a), "class") ? N_CLASS : str_eq(pt(p, a), "struct") ? N_STRUCT : N_UNION;
@@ -184,6 +190,7 @@ size_t parse_class(Parser *p, size_t a, size_t b, int64_t parent, const ClassSco
 /* Enums                                                                      */
 /* ------------------------------------------------------------------------- */
 
+/* Records the enumerators, for the introspection functions. */
 size_t parse_enum(Parser *p, size_t a, size_t b, int64_t parent, const ClassScope *outer) {
     const TokenVec *tv = &p->ir->tokens;
     size_t i = a + 1, brace = TOK_NONE, name_i = TOK_NONE, close, next, s, e;
