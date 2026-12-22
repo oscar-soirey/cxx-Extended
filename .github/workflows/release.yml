@@ -21,7 +21,7 @@ jobs:
           - { os: windows-latest, platform: win32-x64 }
           - { os: macos-latest, platform: darwin-arm64 }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Build
         shell: bash
         run: |
@@ -49,14 +49,14 @@ jobs:
           else
             tar czf cxxe-${{ matrix.platform }}.tar.gz cxxe-${{ matrix.platform }}
           fi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: package-${{ matrix.platform }}
           path: |
             cxxe-${{ matrix.platform }}.zip
             cxxe-${{ matrix.platform }}.tar.gz
           if-no-files-found: error
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: server-${{ matrix.platform }}
           path: cxxe-${{ matrix.platform }}/cxxe-language-server*
@@ -66,10 +66,10 @@ jobs:
     needs: package
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with: { node-version: 20 }
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with: { pattern: server-*, path: servers }
       - name: Package with the language servers of every platform
         run: |
@@ -80,7 +80,7 @@ jobs:
           chmod +x Tools/Extensions/Vscode/Source/server/*/cxxe-language-server*
           cd Tools/Extensions/Vscode/Source
           npx --yes @vscode/vsce@3 package --skip-license --allow-missing-repository -o "$GITHUB_WORKSPACE/"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: package-vscode
           path: "*.vsix"
@@ -92,7 +92,7 @@ jobs:
     needs: [package, vscode]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with: { pattern: package-*, path: packages, merge-multiple: true }
       - name: Publish
         env:

@@ -28,8 +28,8 @@ jobs:
           - { name: macOS clang++, os: macos-latest, cxx: clang++, std: c++20 }
           - { name: Windows MSVC, os: windows-latest, cxx: cl, std: c++20 }
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with: { python-version: "3.x" }
       - if: matrix.cxx == 'cl'
         uses: ilammy/msvc-dev-cmd@v1
@@ -51,8 +51,8 @@ jobs:
     name: Windows MinGW
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with: { python-version: "3.x" }
       - name: Build cxxe
         shell: cmd
@@ -73,7 +73,7 @@ jobs:
     name: Sanitizers
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Build cxxe
         run: |
           cmake -S Compiler -B build -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-sanitize-recover=all"
@@ -85,7 +85,7 @@ jobs:
     name: Language server
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: python3 Tests/language-server/run_lsp_tests.py
 
   # Files that must stay consistent with one another.
@@ -93,7 +93,7 @@ jobs:
     name: Consistency
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Embedded runtime is up to date
         run: python3 Compiler/Tools/embed_runtime.py --check
       - name: Website is up to date
