@@ -44,6 +44,9 @@ static void ir_free_nodes(IR *ir) {
         free(ir->nodes[i].resolved_name);
     }
     free(ir->nodes);
+    while (ir->included_n) free(ir->included[--ir->included_n]);
+    free(ir->included);
+    ir->included = NULL;
     if (ir->index) {
         free(ir->index->body_of);
         free(ir->index->types);
