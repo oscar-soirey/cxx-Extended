@@ -1,159 +1,90 @@
 # CXXE.cmake
-# CMake integration for CXXE (C++ Extended Compiler) 0.1.
 #
-# CXXE is a source-to-source frontend here:
-#   .cppe -> cxxe roundtrip -> generated .cpp -> normal C++ compiler
+# CMake integration of cxxe, the C++Extended to C++ translator:
+#   .cppe -> cxxe -> generated .cpp -> normal C++ compiler
 #
-# Public API:
-#   cxxe_transform_sources(OUT_VAR SOURCES ... [OUTPUT_DIRECTORY dir]
-#                           [INCLUDE_DIRS ...] [DEPENDS ...])
+# Public functions:
 #   cxxe_add_executable(target [WIN32] [MACOSX_BUNDLE] [EXCLUDE_FROM_ALL]
-#                        [OUTPUT_DIRECTORY dir]
-#                        [INCLUDE_DIRS ...] [DEPENDS ...] sources...)
+#                       [OUTPUT_DIRECTORY dir] [INCLUDE_DIRS ...] [DEPENDS ...]
+#                       sources...)
 #   cxxe_add_library(target [STATIC|SHARED|MODULE] [EXCLUDE_FROM_ALL]
-#                     [OUTPUT_DIRECTORY dir]
-#                     [INCLUDE_DIRS ...] [DEPENDS ...] sources...)
+#                    [OUTPUT_DIRECTORY dir] [INCLUDE_DIRS ...] [DEPENDS ...]
+#                    sources...)
+#   cxxe_transform_sources(OUT_VAR SOURCES ... [OUTPUT_DIRECTORY dir]
+#                          [INCLUDE_DIRS ...] [DEPENDS ...])
+#   cxxe_enable_runtime(target)   for a target built from transformed sources
 #
-# Configuration:
-#   CXXE_EXECUTABLE       path to cxxe/cxxe.exe (auto-detected if omitted)
+# The compiler is, in this order:
+#   - the `cxxe` target, when Compiler/ is part of the build (add_subdirectory
+#     or FetchContent);
+#   - CXXE_EXECUTABLE, a path to cxxe;
+#   - cxxe found next to this module's parent directory, or on PATH.
 #
-# The runtime is NOT searched for on disk. It is generated directly by
-# cxxe.exe with `cxxe runtime export ...`.
-#   CXXE_INCLUDE_HEADERS_AS_DEPENDENCIES
-#                         when ON, .he/.h/.hpp/.hppe found recursively in INCLUDE_DIRS
-#                         are dependencies of .cppe transformations (default ON)
+# CXXE headers (.hppe) may use every CXXE feature. Each .hppe listed in
+# SOURCES, found in INCLUDE_DIRS or next to a .cppe source is translated to a
+# .hpp in the generated tree (same relative layout), and `#include "x.hppe"`
+# is emitted as `#include "x.hpp"`. The generated include directories are added
+# to the target before the original ones.
 #
-# CXXE headers (.hppe) may use every CXXE feature (properties, decorators...).
-# Each .hppe listed in SOURCES, found in INCLUDE_DIRS or next to a .cppe
-# source is translated to a .hpp in the generated tree (same relative layout),
-# and `#include "x.hppe"` is emitted as `#include "x.hpp"`. The generated
-# include directories are added to the target before the original ones.
+# CXXE_INCLUDE_HEADERS_AS_DEPENDENCIES (default ON): headers found in
+# INCLUDE_DIRS are dependencies of the translations.
 
 include_guard(GLOBAL)
-
-set(CXXE_VERSION "0.1")
 
 set(_CXXE_MODULE_DIR "${CMAKE_CURRENT_LIST_DIR}")
 
 option(CXXE_INCLUDE_HEADERS_AS_DEPENDENCIES
-       "Treat .he/.h/.hpp files in CXXE include directories as transformation dependencies" ON)
+       "Retranslate CXXE sources when a header of their include directories changes" ON)
 
-function(_cxxe_require_executable)
-    # Resolve the configured path before using it in any build rule.
-    # Absolute paths are required for reliable Visual Studio/MSBuild custom
-    # commands because their working directory is not guaranteed to be the
-    # CMake source directory.
-    if(CXXE_EXECUTABLE)
-        if(IS_ABSOLUTE "${CXXE_EXECUTABLE}")
-            set(_cxxe_absolute "${CXXE_EXECUTABLE}")
-        else()
-            get_filename_component(
-                _cxxe_absolute
-                "${CXXE_EXECUTABLE}"
-                ABSOLUTE
-                BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}"
-            )
-        endif()
-
-        set(
-            CXXE_EXECUTABLE
-            "${_cxxe_absolute}"
-            CACHE FILEPATH
-            "Path to the CXXE executable"
-            FORCE
-        )
+# Sets CXXE_COMMAND (what custom commands run) and CXXE_STDE_DIR (standard
+# headers) in the caller's scope.
+function(_cxxe_find)
+    if(TARGET cxxe)
+        get_target_property(_source_dir cxxe SOURCE_DIR)
+        set(CXXE_COMMAND cxxe PARENT_SCOPE)
+        set(CXXE_STDE_DIR "${_source_dir}/stde" PARENT_SCOPE)
+        return()
     endif()
 
-    # If no executable was explicitly provided, search PATH.
+    if(CXXE_EXECUTABLE AND NOT IS_ABSOLUTE "${CXXE_EXECUTABLE}")
+        # Custom commands do not run in the source directory.
+        get_filename_component(_absolute "${CXXE_EXECUTABLE}" ABSOLUTE BASE_DIR "${CMAKE_SOURCE_DIR}")
+        set(CXXE_EXECUTABLE "${_absolute}" CACHE FILEPATH "Path to the cxxe executable" FORCE)
+    endif()
+    find_program(CXXE_EXECUTABLE NAMES cxxe HINTS "${_CXXE_MODULE_DIR}/.." DOC "Path to the cxxe executable")
     if(NOT CXXE_EXECUTABLE)
-        find_program(_CXXE_FOUND_EXECUTABLE NAMES cxxe cxxe.exe)
-        if(_CXXE_FOUND_EXECUTABLE)
-            get_filename_component(
-                _CXXE_FOUND_EXECUTABLE
-                "${_CXXE_FOUND_EXECUTABLE}"
-                ABSOLUTE
-            )
-            set(
-                CXXE_EXECUTABLE
-                "${_CXXE_FOUND_EXECUTABLE}"
-                CACHE FILEPATH
-                "Path to the CXXE executable"
-                FORCE
-            )
-        endif()
+        message(FATAL_ERROR "cxxe not found: set CXXE_EXECUTABLE to its path or put it on PATH.")
     endif()
-
-    if(NOT CXXE_EXECUTABLE)
-        message(
-            FATAL_ERROR
-            "CXXE executable not found. Set CXXE_EXECUTABLE to cxxe/cxxe.exe "
-            "or put cxxe on PATH."
-        )
-    endif()
-
     if(NOT EXISTS "${CXXE_EXECUTABLE}")
-        message(
-            FATAL_ERROR
-            "CXXE_EXECUTABLE does not exist: ${CXXE_EXECUTABLE}"
-        )
-    endif()
-endfunction()
-
-function(_cxxe_resolve_stde_directory)
-    _cxxe_require_executable()
-
-    # CXXE standard headers are installed relative to cxxe.exe: <exe>/stde.
-    # Never base this path on the CMake module directory or the project source
-    # directory, because the executable and its standard library may be
-    # distributed independently of the CMake files.
-    get_filename_component(_cxxe_exe_dir "${CXXE_EXECUTABLE}" DIRECTORY)
-    get_filename_component(
-        _cxxe_stde_dir
-        "${_cxxe_exe_dir}/stde"
-        ABSOLUTE
-    )
-
-    if(NOT IS_DIRECTORY "${_cxxe_stde_dir}")
-        message(FATAL_ERROR
-            "CXXE standard-header directory does not exist next to CXXE_EXECUTABLE: ${_cxxe_stde_dir}")
+        message(FATAL_ERROR "CXXE_EXECUTABLE does not exist: ${CXXE_EXECUTABLE}")
     endif()
 
-    set(CXXE_STDE_DIR "${_cxxe_stde_dir}" CACHE PATH
-        "Directory containing CXXE standard headers (relative to cxxe.exe)" FORCE)
+    get_filename_component(_real "${CXXE_EXECUTABLE}" REALPATH)
+    get_filename_component(_dir "${_real}" DIRECTORY)
+    if(NOT IS_DIRECTORY "${_dir}/stde")
+        message(FATAL_ERROR "The standard headers of cxxe are missing: ${_dir}/stde")
+    endif()
+    set(CXXE_COMMAND "${CXXE_EXECUTABLE}" PARENT_SCOPE)
+    set(CXXE_STDE_DIR "${_dir}/stde" PARENT_SCOPE)
 endfunction()
 
-function(_cxxe_prepare_runtime out_cpp out_hpp out_dir)
-    _cxxe_require_executable()
-
-    set(_runtime_dir "${CMAKE_CURRENT_BINARY_DIR}/cxxe/runtime")
-    set(_runtime_cpp "${_runtime_dir}/cxxe_runtime.cpp")
-    set(_runtime_hpp "${_runtime_dir}/cxxe_runtime.hpp")
-
-    # The generated runtime rule is global to this CMake build directory.
-    # This keeps multiple CXXE targets from registering the same OUTPUT twice.
-    get_property(_prepared GLOBAL PROPERTY CXXE_RUNTIME_PREPARED)
+# Rule writing the runtime sources, once per directory: a custom command is
+# only visible to the targets of its own directory.
+function(_cxxe_prepare_runtime out_dir)
+    _cxxe_find()
+    set(_dir "${CMAKE_CURRENT_BINARY_DIR}/cxxe/runtime")
+    get_property(_prepared DIRECTORY PROPERTY CXXE_RUNTIME_PREPARED)
     if(NOT _prepared)
-        # cxxe.exe owns the runtime sources. They are generated in the build tree
-        # and then added directly to every CXXE target as normal source files.
         add_custom_command(
-            OUTPUT "${_runtime_cpp}" "${_runtime_hpp}"
-            COMMAND "${CMAKE_COMMAND}" -E make_directory "${_runtime_dir}"
-            COMMAND "${CXXE_EXECUTABLE}" runtime export "${_runtime_dir}"
-            DEPENDS "${CXXE_EXECUTABLE}"
+            OUTPUT "${_dir}/cxxe_runtime.cpp" "${_dir}/cxxe_runtime.hpp"
+            COMMAND ${CXXE_COMMAND} runtime export "${_dir}"
+            DEPENDS ${CXXE_COMMAND}
             COMMENT "CXXE: generating runtime sources"
             VERBATIM
         )
-
-        set_source_files_properties(
-            "${_runtime_cpp}" "${_runtime_hpp}"
-            PROPERTIES GENERATED TRUE
-        )
-        set_property(GLOBAL PROPERTY CXXE_RUNTIME_PREPARED TRUE)
+        set_property(DIRECTORY PROPERTY CXXE_RUNTIME_PREPARED TRUE)
     endif()
-
-    set(${out_cpp} "${_runtime_cpp}" PARENT_SCOPE)
-    set(${out_hpp} "${_runtime_hpp}" PARENT_SCOPE)
-    set(${out_dir} "${_runtime_dir}" PARENT_SCOPE)
+    set(${out_dir} "${_dir}" PARENT_SCOPE)
 endfunction()
 
 function(cxxe_enable_runtime target)
@@ -161,16 +92,20 @@ function(cxxe_enable_runtime target)
         message(FATAL_ERROR "cxxe_enable_runtime: target does not exist: ${target}")
     endif()
 
-    _cxxe_prepare_runtime(_runtime_cpp _runtime_hpp _runtime_dir)
-
-    # Deliberately do not use target_link_libraries(). The runtime is compiled
-    # as part of the target itself.
+    # The runtime is compiled as part of the target itself.
+    _cxxe_prepare_runtime(_runtime_dir)
     target_sources("${target}" PRIVATE
-        "${_runtime_cpp}"
-        "${_runtime_hpp}"
+        "${_runtime_dir}/cxxe_runtime.cpp"
+        "${_runtime_dir}/cxxe_runtime.hpp"
     )
     target_include_directories("${target}" PRIVATE "${_runtime_dir}")
     target_compile_features("${target}" PRIVATE cxx_std_17)
+    # <ioutput> uses a thread.
+    set(THREADS_PREFER_PTHREAD_FLAG ON)
+    find_package(Threads QUIET)
+    if(Threads_FOUND)
+        target_link_libraries("${target}" PRIVATE Threads::Threads)
+    endif()
 endfunction()
 
 function(_cxxe_collect_header_dependencies out_var include_dirs)
@@ -184,37 +119,13 @@ function(_cxxe_collect_header_dependencies out_var include_dirs)
                     "${_inc}/*.hh"
                     "${_inc}/*.hpp"
                     "${_inc}/*.hxx"
-                    "${_inc}/*.hppe"
-                    "${_inc}/*.cpp"
-                    "${_inc}/*.cppe")
+                    "${_inc}/*.hppe")
                 list(APPEND _deps ${_headers})
             endif()
         endforeach()
     endif()
     list(REMOVE_DUPLICATES _deps)
     set(${out_var} "${_deps}" PARENT_SCOPE)
-endfunction()
-
-function(_cxxe_collect_standard_sources out_var)
-    _cxxe_resolve_stde_directory()
-
-    set(_stde_src_dir "${CXXE_STDE_DIR}/src")
-    if(NOT IS_DIRECTORY "${_stde_src_dir}")
-        set(${out_var} "" PARENT_SCOPE)
-        return()
-    endif()
-
-    # Every source belonging to CXXE's standard library is compiled as part
-    # of each target that uses cxxe_add_executable()/cxxe_add_library().
-    # .cppe files still go through cxxe_transform_sources(), while .cpp/.c
-    # files are passed directly to the normal C/C++ build.
-    file(GLOB_RECURSE _stde_sources CONFIGURE_DEPENDS
-        "${_stde_src_dir}/*.cpp"
-        "${_stde_src_dir}/*.c"
-        "${_stde_src_dir}/*.cppe")
-
-    list(SORT _stde_sources)
-    set(${out_var} "${_stde_sources}" PARENT_SCOPE)
 endfunction()
 
 function(cxxe_transform_sources OUT_VAR)
@@ -236,8 +147,7 @@ function(cxxe_transform_sources OUT_VAR)
         message(FATAL_ERROR "cxxe_transform_sources: SOURCES is required")
     endif()
 
-    _cxxe_require_executable()
-    _cxxe_resolve_stde_directory()
+    _cxxe_find()
 
     if(ARG_OUTPUT_DIRECTORY)
         set(_output_dir "${ARG_OUTPUT_DIRECTORY}")
@@ -247,13 +157,6 @@ function(cxxe_transform_sources OUT_VAR)
     get_filename_component(_output_dir "${_output_dir}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_BINARY_DIR}")
     file(MAKE_DIRECTORY "${_output_dir}")
 
-    # User include directories are followed by CXXE's standard-header
-    # directory. This makes includes such as:
-    #
-    #     #include <math.h>
-    #
-    # resolve automatically from ${CXXE_STDE_DIR} without requiring the
-    # project to repeat the directory in every cxxe_* call.
     set(_include_args)
     set(_absolute_include_dirs)
 
@@ -263,13 +166,7 @@ function(cxxe_transform_sources OUT_VAR)
         list(APPEND _absolute_include_dirs "${_inc}")
     endforeach()
 
-    if(IS_DIRECTORY "${CXXE_STDE_DIR}")
-        list(APPEND _include_args -I "${CXXE_STDE_DIR}")
-        list(APPEND _absolute_include_dirs "${CXXE_STDE_DIR}")
-    else()
-        message(FATAL_ERROR
-            "CXXE standard-header directory does not exist: ${CXXE_STDE_DIR}")
-    endif()
+    list(APPEND _include_args -I "${CXXE_STDE_DIR}")
 
     list(REMOVE_DUPLICATES _absolute_include_dirs)
 
@@ -290,7 +187,7 @@ function(cxxe_transform_sources OUT_VAR)
     endforeach()
     list(REMOVE_DUPLICATES _hppe_dirs)
     foreach(_dir IN LISTS _hppe_dirs)
-        if(IS_DIRECTORY "${_dir}" AND NOT _dir STREQUAL CXXE_STDE_DIR)
+        if(IS_DIRECTORY "${_dir}")
             file(GLOB_RECURSE _found_hppe CONFIGURE_DEPENDS "${_dir}/*.hppe")
             list(APPEND _all_sources ${_found_hppe})
         endif()
@@ -333,9 +230,8 @@ function(cxxe_transform_sources OUT_VAR)
         add_custom_command(
             OUTPUT "${_output}"
             COMMAND "${CMAKE_COMMAND}" -E make_directory "${_output_parent}"
-            COMMAND "${CXXE_EXECUTABLE}" ${_include_args} roundtrip
-                    "${_abs_source}" "${_output}"
-            DEPENDS "${_abs_source}" ${ARG_DEPENDS} ${_header_deps}
+            COMMAND ${CXXE_COMMAND} ${_include_args} translate "${_abs_source}" "${_output}"
+            DEPENDS "${_abs_source}" ${CXXE_COMMAND} ${ARG_DEPENDS} ${_header_deps}
             COMMENT "CXXE ${_rel} -> ${_rel_cpp}"
             VERBATIM
         )
@@ -346,12 +242,6 @@ function(cxxe_transform_sources OUT_VAR)
 
     set(${OUT_VAR} "${_generated}" PARENT_SCOPE)
     set(${OUT_VAR}_INCLUDE_DIRS "${_generated_include_dirs}" PARENT_SCOPE)
-endfunction()
-
-function(_cxxe_split_target_sources out_var args)
-    # cxxe_add_* accepts ordinary positional source arguments while keeping
-    # CXXE-specific options in keywords.
-    set(${out_var} "${args}" PARENT_SCOPE)
 endfunction()
 
 function(cxxe_add_executable target)
@@ -368,10 +258,7 @@ function(cxxe_add_executable target)
         message(FATAL_ERROR "cxxe_add_executable(${target}): no source files")
     endif()
 
-    _cxxe_collect_standard_sources(_cxxe_standard_sources)
-    set(_cxxe_all_sources ${ARG_SOURCES} ${_cxxe_standard_sources})
-    list(REMOVE_DUPLICATES _cxxe_all_sources)
-
+    _cxxe_find()
     if(ARG_OUTPUT_DIRECTORY)
         set(_out_dir "${ARG_OUTPUT_DIRECTORY}")
     else()
@@ -379,7 +266,7 @@ function(cxxe_add_executable target)
     endif()
 
     cxxe_transform_sources(_cxxe_sources
-        SOURCES ${_cxxe_all_sources}
+        SOURCES ${ARG_SOURCES}
         INCLUDE_DIRS ${ARG_INCLUDE_DIRS}
         DEPENDS ${ARG_DEPENDS}
         OUTPUT_DIRECTORY "${_out_dir}")
@@ -420,10 +307,7 @@ function(cxxe_add_library target)
         message(FATAL_ERROR "cxxe_add_library(${target}): no source files")
     endif()
 
-    _cxxe_collect_standard_sources(_cxxe_standard_sources)
-    set(_cxxe_all_sources ${ARG_SOURCES} ${_cxxe_standard_sources})
-    list(REMOVE_DUPLICATES _cxxe_all_sources)
-
+    _cxxe_find()
     set(_lib_type_count 0)
     if(ARG_STATIC)
         math(EXPR _lib_type_count "${_lib_type_count} + 1")
@@ -446,7 +330,7 @@ function(cxxe_add_library target)
     endif()
 
     cxxe_transform_sources(_cxxe_sources
-        SOURCES ${_cxxe_all_sources}
+        SOURCES ${ARG_SOURCES}
         INCLUDE_DIRS ${ARG_INCLUDE_DIRS}
         DEPENDS ${ARG_DEPENDS}
         OUTPUT_DIRECTORY "${_out_dir}")
@@ -475,15 +359,3 @@ function(cxxe_add_library target)
     # The CXXE runtime is always compiled directly into CXXE targets.
     cxxe_enable_runtime("${target}")
 endfunction()
-
-# Report the configured toolchain in the configure log once the module is used.
-if(CXXE_EXECUTABLE)
-    message(STATUS "CXXE: ${CXXE_EXECUTABLE}")
-endif()
-message(STATUS "CXXE: .cppe sources will be transformed to generated .cpp files")
-if(CXXE_EXECUTABLE)
-    get_filename_component(_CXXE_CONFIGURED_EXE_DIR "${CXXE_EXECUTABLE}" DIRECTORY)
-    get_filename_component(_CXXE_CONFIGURED_STDE_DIR "${_CXXE_CONFIGURED_EXE_DIR}/stde" ABSOLUTE)
-    message(STATUS "CXXE: standard headers: ${_CXXE_CONFIGURED_STDE_DIR}")
-endif()
-message(STATUS "CXXE: runtime is generated by cxxe.exe and compiled directly into CXXE targets")
