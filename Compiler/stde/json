@@ -1,0 +1,639 @@
+// <json> - JSON values, parsing, writing, and @serializable classes.
+//
+//   @serializable
+//   struct Config { int width = 800; std::vector<std::string> recent; };
+//
+//   std::string text = stde::to_json(config).dump(2);
+//   Config copy = stde::from_json<Config>(stde::Json::parse(text));
+//
+// Reading a class ignores unknown keys and keeps the default of missing ones.
+
+#ifndef CXXE_STDE_JSON
+#define CXXE_STDE_JSON
+
+#include "cxxe_runtime.hpp"
+
+#include <array>
+#include <charconv>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <initializer_list>
+#include <limits>
+#include <locale>
+#include <map>
+#include <memory>
+#include <optional>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <type_traits>
+#include <utility>
+#include <variant>
+#include <vector>
+
+namespace stde {
+
+/// Invalid JSON text, or a value that is not of the requested type.
+class JsonError : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
+};
+
+/// Any JSON value. Objects keep the order of their keys.
+class Json {
+public:
+    using Array = std::vector<Json>;
+    using Object = std::vector<std::pair<std::string, Json>>;
+
+private:
+    std::variant<std::nullptr_t, bool, std::int64_t, double, std::string, Array, Object> value_ = nullptr;
+
+    [[noreturn]] void wrong_type(const char* wanted) const { throw JsonError(std::string("CXXE: JSON value is ") + type_name() + ", not " + wanted); }
+
+public:
+    Json() = default;
+    Json(std::nullptr_t) {}
+    Json(std::string value) : value_(std::move(value)) {}
+    Json(std::string_view value) : value_(std::string(value)) {}
+    Json(const char* value) : value_(std::string(value)) {}
+    Json(Array value) : value_(std::move(value)) {}
+    Json(Object value) : value_(std::move(value)) {}
+    template <class T, std::enable_if_t<std::is_arithmetic_v<T>, int> = 0>
+    Json(T value) {
+        if constexpr (std::is_same_v<T, bool>) value_ = value;
+        else if constexpr (std::is_integral_v<T>) {
+            if constexpr (std::is_unsigned_v<T> && sizeof(T) >= sizeof(std::int64_t)) {
+                if (value > static_cast<T>(std::numeric_limits<std::int64_t>::max())) { value_ = static_cast<double>(value); return; }
+            }
+            value_ = static_cast<std::int64_t>(value);
+        } else value_ = static_cast<double>(value);
+    }
+
+    /// Json::object({{"a", 1}, {"b", "x"}})
+    static Json object(std::initializer_list<std::pair<std::string, Json>> items = {}) { return Json(Object(items)); }
+    /// Json::array({1, "x", nullptr})
+    static Json array(std::initializer_list<Json> items = {}) { return Json(Array(items)); }
+
+    bool is_null() const noexcept { return std::holds_alternative<std::nullptr_t>(value_); }
+    bool is_bool() const noexcept { return std::holds_alternative<bool>(value_); }
+    bool is_integer() const noexcept { return std::holds_alternative<std::int64_t>(value_); }
+    bool is_number() const noexcept { return is_integer() || std::holds_alternative<double>(value_); }
+    bool is_string() const noexcept { return std::holds_alternative<std::string>(value_); }
+    bool is_array() const noexcept { return std::holds_alternative<Array>(value_); }
+    bool is_object() const noexcept { return std::holds_alternative<Object>(value_); }
+    const char* type_name() const noexcept {
+        static constexpr const char* names[] = {"null", "a boolean", "a number", "a number", "a string", "an array", "an object"};
+        return names[value_.index()];
+    }
+
+    // Typed access; throws JsonError on another type.
+    bool as_bool() const { if (const auto* p = std::get_if<bool>(&value_)) return *p; wrong_type("a boolean"); }
+    double as_double() const {
+        if (const auto* p = std::get_if<double>(&value_)) return *p;
+        if (const auto* p = std::get_if<std::int64_t>(&value_)) return static_cast<double>(*p);
+        wrong_type("a number");
+    }
+    std::int64_t as_integer() const {
+        if (const auto* p = std::get_if<std::int64_t>(&value_)) return *p;
+        if (const auto* p = std::get_if<double>(&value_)) {
+            if (*p == std::floor(*p) && *p >= -9223372036854775808.0 && *p < 9223372036854775808.0) return static_cast<std::int64_t>(*p);
+            throw JsonError("CXXE: JSON number is not an integer");
+        }
+        wrong_type("a number");
+    }
+    const std::string& as_string() const { if (const auto* p = std::get_if<std::string>(&value_)) return *p; wrong_type("a string"); }
+    const Array& as_array() const { if (const auto* p = std::get_if<Array>(&value_)) return *p; wrong_type("an array"); }
+    Array& as_array() { if (auto* p = std::get_if<Array>(&value_)) return *p; wrong_type("an array"); }
+    const Object& as_object() const { if (const auto* p = std::get_if<Object>(&value_)) return *p; wrong_type("an object"); }
+    Object& as_object() { if (auto* p = std::get_if<Object>(&value_)) return *p; wrong_type("an object"); }
+
+    /// Value converted with from_json<T>.
+    template <class T>
+    T get() const;
+
+    std::size_t size() const noexcept { return is_array() ? std::get<Array>(value_).size() : is_object() ? std::get<Object>(value_).size() : 0; }
+
+    /// Value of a key, nullptr when there is none (or this is not an object).
+    const Json* find(std::string_view key) const noexcept {
+        if (const auto* object = std::get_if<Object>(&value_)) for (const auto& entry : *object) if (entry.first == key) return &entry.second;
+        return nullptr;
+    }
+    Json* find(std::string_view key) noexcept { return const_cast<Json*>(std::as_const(*this).find(key)); }
+    bool contains(std::string_view key) const noexcept { return find(key) != nullptr; }
+
+    /// Adds the key when it is missing; null becomes an object.
+    Json& operator[](std::string_view key) {
+        if (is_null()) value_ = Object();
+        if (Json* value = find(key)) return *value;
+        as_object().emplace_back(std::string(key), Json());
+        return as_object().back().second;
+    }
+    const Json& operator[](std::string_view key) const {
+        if (const Json* value = find(key)) return *value;
+        (void)as_object();
+        throw JsonError("CXXE: JSON key not found: " + std::string(key));
+    }
+    // const char* and integer overloads avoid the ambiguity of json[0]
+    Json& operator[](const char* key) { return (*this)[std::string_view(key)]; }
+    const Json& operator[](const char* key) const { return (*this)[std::string_view(key)]; }
+    template <class I, std::enable_if_t<std::is_integral_v<I>, int> = 0>
+    Json& operator[](I index) { return as_array().at(static_cast<std::size_t>(index)); }
+    template <class I, std::enable_if_t<std::is_integral_v<I>, int> = 0>
+    const Json& operator[](I index) const { return as_array().at(static_cast<std::size_t>(index)); }
+
+    /// Appends to an array; null becomes an array.
+    void push(Json value) {
+        if (is_null()) value_ = Array();
+        as_array().push_back(std::move(value));
+    }
+    bool erase(std::string_view key) {
+        auto& object = as_object();
+        for (auto it = object.begin(); it != object.end(); ++it) if (it->first == key) { object.erase(it); return true; }
+        return false;
+    }
+
+    friend bool operator==(const Json& a, const Json& b) {
+        if (a.is_number() && b.is_number()) return a.is_integer() && b.is_integer() ? a.as_integer() == b.as_integer() : a.as_double() == b.as_double();
+        return a.value_ == b.value_;
+    }
+    friend bool operator!=(const Json& a, const Json& b) { return !(a == b); }
+    friend std::ostream& operator<<(std::ostream& out, const Json& json) { return out << json.dump(); }
+
+    /// JSON text, on one line or indented by `indent` spaces.
+    std::string dump(int indent = -1) const {
+        std::string out;
+        write(out, indent, 0);
+        return out;
+    }
+
+    /// Parses a complete JSON text. Throws JsonError with the line and column.
+    static Json parse(std::string_view text) {
+        Parser parser{text};
+        return parser.document();
+    }
+    static std::optional<Json> try_parse(std::string_view text) {
+        try { return parse(text); } catch (const JsonError&) { return std::nullopt; }
+    }
+
+private:
+    static void write_string(std::string& out, std::string_view s) {
+        out += '"';
+        for (const char c : s) {
+            switch (c) {
+            case '"': out += "\\\""; break;
+            case '\\': out += "\\\\"; break;
+            case '\n': out += "\\n"; break;
+            case '\r': out += "\\r"; break;
+            case '\t': out += "\\t"; break;
+            case '\b': out += "\\b"; break;
+            case '\f': out += "\\f"; break;
+            default:
+                if (static_cast<unsigned char>(c) < 0x20) {
+                    char code[8];
+                    std::snprintf(code, sizeof code, "\\u%04x", static_cast<unsigned>(c));
+                    out += code;
+                } else out += c;
+            }
+        }
+        out += '"';
+    }
+
+    // Shortest text that reads back as the same number.
+    static std::string number_text(double d) {
+        if (!std::isfinite(d)) return "null"; // JSON has no infinity
+        for (const int digits : {15, 16, 17}) {
+            std::ostringstream out;
+            out.imbue(std::locale::classic());
+            out.precision(digits);
+            out << d;
+            double back = 0;
+            std::istringstream in(out.str());
+            in.imbue(std::locale::classic());
+            in >> back;
+            if (back == d || digits == 17) {
+                std::string s = out.str();
+                if (s.find_first_of(".e") == std::string::npos) s += ".0"; // still a floating-point number
+                return s;
+            }
+        }
+        return "null";
+    }
+
+    void write(std::string& out, int indent, int depth) const {
+        const auto line = [&](int level) {
+            if (indent < 0) return;
+            out += '\n';
+            out.append(static_cast<std::size_t>(indent) * static_cast<std::size_t>(level), ' ');
+        };
+        if (is_null()) out += "null";
+        else if (const auto* b = std::get_if<bool>(&value_)) out += *b ? "true" : "false";
+        else if (const auto* i = std::get_if<std::int64_t>(&value_)) out += std::to_string(*i);
+        else if (const auto* d = std::get_if<double>(&value_)) out += number_text(*d);
+        else if (const auto* s = std::get_if<std::string>(&value_)) write_string(out, *s);
+        else if (const auto* array = std::get_if<Array>(&value_)) {
+            if (array->empty()) { out += "[]"; return; }
+            out += '[';
+            for (std::size_t k = 0; k < array->size(); ++k) {
+                if (k) out += ',';
+                line(depth + 1);
+                (*array)[k].write(out, indent, depth + 1);
+            }
+            line(depth);
+            out += ']';
+        } else if (const auto* object = std::get_if<Object>(&value_)) {
+            if (object->empty()) { out += "{}"; return; }
+            out += '{';
+            for (std::size_t k = 0; k < object->size(); ++k) {
+                if (k) out += ',';
+                line(depth + 1);
+                write_string(out, (*object)[k].first);
+                out += indent < 0 ? ":" : ": ";
+                (*object)[k].second.write(out, indent, depth + 1);
+            }
+            line(depth);
+            out += '}';
+        }
+    }
+
+    struct Parser {
+        std::string_view text;
+        std::size_t at = 0;
+        int depth = 0;
+
+        [[noreturn]] void fail(const std::string& message) const {
+            std::size_t line = 1, column = 1;
+            for (std::size_t i = 0; i < at && i < text.size(); ++i) { if (text[i] == '\n') { ++line; column = 1; } else ++column; }
+            throw JsonError("CXXE: invalid JSON at line " + std::to_string(line) + ", column " + std::to_string(column) + ": " + message);
+        }
+        char peek() const { return at < text.size() ? text[at] : '\0'; }
+        void skip_blanks() { while (at < text.size() && (text[at] == ' ' || text[at] == '\t' || text[at] == '\n' || text[at] == '\r')) ++at; }
+        void expect(char c) { if (peek() != c) fail(std::string("expected '") + c + "'"); ++at; }
+        bool accept(std::string_view word) {
+            if (text.substr(at, word.size()) != word) return false;
+            at += word.size();
+            return true;
+        }
+
+        Json document() {
+            Json value = parse_value();
+            skip_blanks();
+            if (at != text.size()) fail("unexpected text after the value");
+            return value;
+        }
+
+        Json parse_value() {
+            skip_blanks();
+            switch (peek()) {
+            case '{': return parse_object();
+            case '[': return parse_array();
+            case '"': return Json(parse_string());
+            case 't': if (accept("true")) return Json(true); break;
+            case 'f': if (accept("false")) return Json(false); break;
+            case 'n': if (accept("null")) return Json(nullptr); break;
+            default: if (peek() == '-' || (peek() >= '0' && peek() <= '9')) return parse_number();
+            }
+            fail(at < text.size() ? "expected a value" : "unexpected end of text");
+        }
+
+        void enter() { if (++depth > 512) fail("too many nested values"); }
+
+        Json parse_object() {
+            Object object;
+            enter();
+            expect('{');
+            skip_blanks();
+            if (peek() != '}') {
+                for (;;) {
+                    skip_blanks();
+                    if (peek() != '"') fail("expected a key");
+                    std::string key = parse_string();
+                    skip_blanks();
+                    expect(':');
+                    object.emplace_back(std::move(key), parse_value());
+                    skip_blanks();
+                    if (peek() != ',') break;
+                    ++at;
+                }
+            }
+            expect('}');
+            --depth;
+            return Json(std::move(object));
+        }
+
+        Json parse_array() {
+            Array array;
+            enter();
+            expect('[');
+            skip_blanks();
+            if (peek() != ']') {
+                for (;;) {
+                    array.push_back(parse_value());
+                    skip_blanks();
+                    if (peek() != ',') break;
+                    ++at;
+                }
+            }
+            expect(']');
+            --depth;
+            return Json(std::move(array));
+        }
+
+        Json parse_number() {
+            const std::size_t start = at;
+            bool integer = true;
+            const auto digits = [&] { if (peek() < '0' || peek() > '9') fail("expected a digit"); while (peek() >= '0' && peek() <= '9') ++at; };
+            if (peek() == '-') ++at;
+            if (peek() == '0') ++at; else digits();
+            if (peek() == '.') { integer = false; ++at; digits(); }
+            if (peek() == 'e' || peek() == 'E') { integer = false; ++at; if (peek() == '+' || peek() == '-') ++at; digits(); }
+            const std::string number(text.substr(start, at - start));
+            if (integer) {
+                std::int64_t value = 0;
+                const auto result = std::from_chars(number.data(), number.data() + number.size(), value);
+                if (result.ec == std::errc()) return Json(value);
+            }
+            double value = 0;
+            std::istringstream in(number);
+            in.imbue(std::locale::classic());
+            in >> value;
+            return Json(value);
+        }
+
+        unsigned parse_hex4() {
+            unsigned code = 0;
+            for (int k = 0; k < 4; ++k, ++at) {
+                const char c = peek();
+                code <<= 4;
+                if (c >= '0' && c <= '9') code += static_cast<unsigned>(c - '0');
+                else if (c >= 'a' && c <= 'f') code += static_cast<unsigned>(c - 'a' + 10);
+                else if (c >= 'A' && c <= 'F') code += static_cast<unsigned>(c - 'A' + 10);
+                else fail("expected four hexadecimal digits");
+            }
+            return code;
+        }
+
+        static void append_utf8(std::string& out, unsigned code) {
+            if (code < 0x80) out += static_cast<char>(code);
+            else if (code < 0x800) { out += static_cast<char>(0xC0 | (code >> 6)); out += static_cast<char>(0x80 | (code & 0x3F)); }
+            else if (code < 0x10000) {
+                out += static_cast<char>(0xE0 | (code >> 12));
+                out += static_cast<char>(0x80 | ((code >> 6) & 0x3F));
+                out += static_cast<char>(0x80 | (code & 0x3F));
+            } else {
+                out += static_cast<char>(0xF0 | (code >> 18));
+                out += static_cast<char>(0x80 | ((code >> 12) & 0x3F));
+                out += static_cast<char>(0x80 | ((code >> 6) & 0x3F));
+                out += static_cast<char>(0x80 | (code & 0x3F));
+            }
+        }
+
+        std::string parse_string() {
+            std::string out;
+            expect('"');
+            for (;;) {
+                if (at >= text.size()) fail("unterminated string");
+                const char c = text[at++];
+                if (c == '"') return out;
+                if (static_cast<unsigned char>(c) < 0x20) { --at; fail("control character in a string"); }
+                if (c != '\\') { out += c; continue; }
+                const char escape = peek();
+                ++at;
+                switch (escape) {
+                case '"': case '\\': case '/': out += escape; break;
+                case 'n': out += '\n'; break;
+                case 'r': out += '\r'; break;
+                case 't': out += '\t'; break;
+                case 'b': out += '\b'; break;
+                case 'f': out += '\f'; break;
+                case 'u': {
+                    unsigned code = parse_hex4();
+                    if (code >= 0xD800 && code < 0xDC00) { // surrogate pair
+                        if (!accept("\\u")) fail("unpaired surrogate");
+                        const unsigned low = parse_hex4();
+                        if (low < 0xDC00 || low > 0xDFFF) fail("unpaired surrogate");
+                        code = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00);
+                    } else if (code >= 0xDC00 && code < 0xE000) fail("unpaired surrogate");
+                    append_utf8(out, code);
+                    break;
+                }
+                default: --at; fail("invalid escape sequence");
+                }
+            }
+        }
+    };
+};
+
+// ---------------------------------------------------------------------------
+// Conversions
+// ---------------------------------------------------------------------------
+
+/// Specialise it to support another type:
+///   template <> struct stde::JsonConverter<Color> {
+///       static Json write(const Color& c); static void read(const Json& json, Color& c); };
+template <class T, class = void>
+struct JsonConverter;
+
+template <class T>
+Json to_json(const T& value) { return JsonConverter<T>::write(value); }
+
+/// Updates `value` from the JSON; the parts that are absent are left as is.
+template <class T>
+void read_json(const Json& json, T& value) { JsonConverter<T>::read(json, value); }
+
+template <class T>
+T from_json(const Json& json) {
+    T value{};
+    read_json(json, value);
+    return value;
+}
+
+template <class T>
+T Json::get() const { return from_json<T>(*this); }
+
+namespace detail {
+
+template <class T, class = void>
+struct is_serializable : std::false_type {};
+
+struct JsonWriter {
+    Json object = Json::object();
+    template <class T>
+    void operator()(const char* name, const T& field) { object[name] = to_json(field); }
+    template <class B, class T>
+    void base(const T& self) { if constexpr (is_serializable<B>::value) B::cxxe_reflect(static_cast<const B&>(self), *this); }
+};
+struct JsonReader {
+    const Json& object;
+    template <class T>
+    void operator()(const char* name, T& field) {
+        const Json* json = object.find(name);
+        if (!json) return;
+        if constexpr (std::is_const_v<T>) return;
+        else {
+            try { read_json(*json, field); }
+            catch (const JsonError& error) { throw JsonError(std::string(error.what()) + " (in '" + name + "')"); }
+        }
+    }
+    template <class B, class T>
+    void base(T& self) { if constexpr (is_serializable<B>::value) B::cxxe_reflect(static_cast<B&>(self), *this); }
+};
+
+template <class T>
+struct is_serializable<T, std::void_t<decltype(T::cxxe_reflect(std::declval<T&>(), std::declval<JsonReader&>()))>> : std::true_type {};
+
+template <class T, class = void>
+struct is_string_map : std::false_type {};
+template <class T>
+struct is_string_map<T, std::enable_if_t<std::is_same_v<typename T::key_type, std::string>, std::void_t<typename T::mapped_type>>> : std::true_type {};
+
+template <class T, class = void>
+struct is_list : std::false_type {};
+template <class T>
+struct is_list<T, std::void_t<typename T::value_type, decltype(std::declval<const T&>().begin()), decltype(std::declval<T&>().insert(std::declval<T&>().end(), std::declval<typename T::value_type>()))>>
+    : std::bool_constant<!std::is_convertible_v<T, std::string_view> && !is_string_map<T>::value> {};
+
+} // namespace detail
+
+template <>
+struct JsonConverter<Json> {
+    static Json write(const Json& value) { return value; }
+    static void read(const Json& json, Json& value) { value = json; }
+};
+
+template <class T>
+struct JsonConverter<T, std::enable_if_t<std::is_arithmetic_v<T>>> {
+    static Json write(T value) { return Json(value); }
+    static void read(const Json& json, T& value) {
+        if constexpr (std::is_same_v<T, bool>) value = json.as_bool();
+        else if constexpr (std::is_floating_point_v<T>) value = static_cast<T>(json.as_double());
+        else {
+            const std::int64_t n = json.as_integer();
+            value = static_cast<T>(n);
+            if (static_cast<std::int64_t>(value) != n || (std::is_unsigned_v<T> && n < 0)) throw JsonError("CXXE: JSON number out of range");
+        }
+    }
+};
+
+template <class T>
+struct JsonConverter<T, std::enable_if_t<std::is_same_v<T, std::string> || std::is_same_v<T, const char*> || std::is_same_v<T, std::string_view> || std::is_array_v<T>>> {
+    static Json write(const T& value) {
+        if constexpr (std::is_array_v<T> && !std::is_same_v<std::remove_cv_t<std::remove_extent_t<T>>, char>) {
+            Json out = Json::array();
+            for (const auto& item : value) out.push(to_json(item));
+            return out;
+        } else return Json(std::string_view(value));
+    }
+    static void read(const Json& json, T& value) {
+        if constexpr (std::is_same_v<T, std::string>) value = json.as_string();
+        else {
+            static_assert(std::is_array_v<T> && !std::is_same_v<std::remove_cv_t<std::remove_extent_t<T>>, char>, "read JSON strings into a std::string");
+            const auto& items = json.as_array();
+            if (items.size() != std::extent_v<T>) throw JsonError("CXXE: wrong number of elements in a JSON array");
+            for (std::size_t i = 0; i < items.size(); ++i) read_json(items[i], value[i]);
+        }
+    }
+};
+
+/// Enums are written by name: cxxe registers those it can see where a
+/// @serializable class is defined. An enum that is not registered is written as
+/// a number. Both forms can be read.
+template <class T>
+struct JsonConverter<T, std::enable_if_t<std::is_enum_v<T>>> {
+    static Json write(T value) { return enum_has_value(value) ? Json(enum_to_string(value)) : Json(static_cast<std::int64_t>(value)); }
+    static void read(const Json& json, T& value) {
+        if (!json.is_string()) { value = static_cast<T>(json.as_integer()); return; }
+        if (!enum_has_name<T>(json.as_string())) throw JsonError("CXXE: unknown enum value '" + json.as_string() + "'");
+        value = string_to_enum<T>(json.as_string());
+    }
+};
+
+template <class T>
+struct JsonConverter<T, std::enable_if_t<detail::is_serializable<T>::value>> {
+    static Json write(const T& value) {
+        detail::JsonWriter writer;
+        T::cxxe_reflect(value, writer);
+        return std::move(writer.object);
+    }
+    static void read(const Json& json, T& value) {
+        (void)json.as_object();
+        detail::JsonReader reader{json};
+        T::cxxe_reflect(value, reader);
+    }
+};
+
+template <class T>
+struct JsonConverter<T, std::enable_if_t<detail::is_list<T>::value && !detail::is_serializable<T>::value>> {
+    static Json write(const T& value) {
+        Json out = Json::array();
+        for (const auto& item : value) out.push(to_json<typename T::value_type>(item));
+        return out;
+    }
+    static void read(const Json& json, T& value) {
+        T out;
+        for (const auto& item : json.as_array()) out.insert(out.end(), from_json<typename T::value_type>(item));
+        value = std::move(out);
+    }
+};
+
+template <class T>
+struct JsonConverter<T, std::enable_if_t<detail::is_string_map<T>::value>> {
+    static Json write(const T& value) {
+        Json out = Json::object();
+        for (const auto& entry : value) out[entry.first] = to_json(entry.second);
+        return out;
+    }
+    static void read(const Json& json, T& value) {
+        T out;
+        for (const auto& entry : json.as_object()) out.emplace(entry.first, from_json<typename T::mapped_type>(entry.second));
+        value = std::move(out);
+    }
+};
+
+template <class T, std::size_t N>
+struct JsonConverter<std::array<T, N>> {
+    static Json write(const std::array<T, N>& value) {
+        Json out = Json::array();
+        for (const auto& item : value) out.push(to_json(item));
+        return out;
+    }
+    static void read(const Json& json, std::array<T, N>& value) {
+        const auto& items = json.as_array();
+        if (items.size() != N) throw JsonError("CXXE: wrong number of elements in a JSON array");
+        for (std::size_t i = 0; i < N; ++i) read_json(items[i], value[i]);
+    }
+};
+
+template <class T>
+struct JsonConverter<std::optional<T>> {
+    static Json write(const std::optional<T>& value) { return value ? to_json(*value) : Json(); }
+    static void read(const Json& json, std::optional<T>& value) { if (json.is_null()) value.reset(); else value = from_json<T>(json); }
+};
+
+template <class T>
+struct JsonConverter<std::unique_ptr<T>> {
+    static Json write(const std::unique_ptr<T>& value) { return value ? to_json(*value) : Json(); }
+    static void read(const Json& json, std::unique_ptr<T>& value) { if (json.is_null()) value.reset(); else value = std::make_unique<T>(from_json<T>(json)); }
+};
+
+template <class T>
+struct JsonConverter<std::shared_ptr<T>> {
+    static Json write(const std::shared_ptr<T>& value) { return value ? to_json(*value) : Json(); }
+    static void read(const Json& json, std::shared_ptr<T>& value) { if (json.is_null()) value.reset(); else value = std::make_shared<T>(from_json<T>(json)); }
+};
+
+template <class A, class B>
+struct JsonConverter<std::pair<A, B>> {
+    static Json write(const std::pair<A, B>& value) { return Json(Json::Array{to_json(value.first), to_json(value.second)}); }
+    static void read(const Json& json, std::pair<A, B>& value) {
+        const auto& items = json.as_array();
+        if (items.size() != 2) throw JsonError("CXXE: wrong number of elements in a JSON array");
+        read_json(items[0], value.first);
+        read_json(items[1], value.second);
+    }
+};
+
+} // namespace stde
+
+#endif // CXXE_STDE_JSON
