@@ -1,5 +1,6 @@
 // $"interpolated {strings}"
 #include "check.hpp"
+#include <stdexcept>
 #include <string>
 
 struct Point { int x = 1, y = 2; };
@@ -21,6 +22,10 @@ int main() {
     // formats
     CHECK($"{pi:.2f}|{a:03}|{a:>4}|{a:<4}|{a:^5}|{name:*^7}|{255:x}|{255:#X}|{5:b}" == "3.14|003|   3|3   |  3  |**Ann**|ff|0XFF|101");
     CHECK($"{-7:+} {7:+} {-7:04} {0.5:.0%} {1234.5:.1e} {name:.2}" == "-7 +7 -007 50% 1.2e+03 An");
+    CHECK($"{255:#06x} {5:#010B} {1e9:E} {2:.1f}" == "0x00ff 0B00000101 1.000000E+09 2.0");
+    CHECK_THROWS(std::invalid_argument, $"{1.5:d}");
+    CHECK_THROWS(std::invalid_argument, $"{1:q}");
+    CHECK_THROWS(std::invalid_argument, $"{name:x}");
     // other features inside, nesting
     CHECK($"{player.hp} {add(b=1, a=2)} {nobody?->hp ?? -1}" == "10 21 -1");
     CHECK($"outer {$"inner {a}"}" == "outer inner 3");
