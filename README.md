@@ -2,379 +2,131 @@
 
 # C++Extended (cxxe)
 
-## Introduction
+[![CI](https://github.com/oscar-soirey/cxx-Extended/actions/workflows/ci.yml/badge.svg)](https://github.com/oscar-soirey/cxx-Extended/actions/workflows/ci.yml)
 
-C++ is powerful, but it carries decades of ceremony: plumbing to observe a variable, boilerplate for getters, fragile macros to convert an `enum` to a string, destructors repurposed to emulate `finally`.
+**C++Extended** is C++ with a few things it lacks: named arguments, properties,
+decorators, `defer`, pattern matching, null-safe access, string interpolation,
+reflection, JSON serialization.
 
-**C++Extended** (compiler: `cxxe`) is a superset of C++ that keeps **100% of C++ features** and adds a modern layer of ergonomics on top: decorators, signals, `defer`, native properties, runtime reflection and more. The principle is simple: `cxxe` transforms your extended code into standard C++, without removing anything from the original language.
-
-There is no new language to learn. You extend the one you already know.
-
-## Table of contents
-
-- [Feature status](#feature-status)
-- [C++ compatibility](#c-compatibility)
-- [Named parameters](#named-parameters)
-- [Native decorators and reflection](#native-decorators-and-reflection)
-- [Custom decorators](#custom-decorators)
-- [Lifecycle decorators](#lifecycle-decorators)
-- [Signals](#signals)
-- [defer](#defer)
-- [Introspectable enums](#introspectable-enums)
-- [Properties (native getters/setters)](#properties-native-getterssetters)
-- [Output redirection (IOutput)](#output-redirection-ioutput)
-- [Standard library](#standard-library)
-- [CMake toolchain](#cmake-toolchain)
-- [Concepts (roadmap)](#concepts-roadmap)
-- [Notes and limitations](#notes-and-limitations)
-
-## Feature status
-
-| Feature | Status |
-|---|---|
-| All C++ features | ✅ Available |
-| Named parameters | ✅ Available |
-| Native decorators (`@register`, `@exposed`, …) | ✅ Available |
-| Custom decorators | ✅ Available |
-| `@deprecated`, `@since`, `@experimental` | ✅ Available |
-| Signals (`signal:`) | ✅ Available |
-| `defer` | ✅ Available |
-| Introspectable enums | ✅ Available |
-| Properties (`property`) | ✅ Available |
-| Output redirection (`IOutput`) | ✅ Available |
-| `dynamic_list` | ✅ Available |
-| CMake toolchain | ✅ Available |
-| Templates on decorators | 🛠 Planned |
-| `dynamic` type | 💡 Concept |
-| Pattern matching (`match`) | 💡 Concept |
-| Null safety (`?->`) | 💡 Concept |
-| JSON / XML / other formats (native controls) | 💡 Concept |
-| Automatic serialization (`@serializable`) | 💡 Concept |
-
-## C++ compatibility
-
-C++Extended is a **superset** of C++: any valid C++ code is valid C++Extended code. An existing project can therefore be migrated file by file.
-
-## Named parameters
-
-Arguments can be passed by name, in any order.
+Its compiler, `cxxe`, translates `.cppe` files to standard C++17, which any C++
+compiler then builds. It is a superset: all your C++ code remains valid, and
+comes out unchanged. A project can adopt it one file at a time.
 
 ```cpp
-int add(int a, int b);
+#include <iostream>
+#include <json>
+
+enum class Rank { Soldier, Captain };
+
+@serializable class Player {
+public:
+    std::string name = "Ann";
+    Rank rank = Rank::Soldier;
+    int health = 100;
+    property health {                                   // code around a variable
+        get { return health; }
+        set { health = std::clamp(value, 0, 100); }
+    }
+};
+
+void @log(const std::string& what) -> func(...) {       // a decorator
+    std::cout << $"> {what}\n";
+    func(...);
+}
+
+@log("healing")
+void heal(Player* player, int amount = 10, bool promote = false) {
+    defer std::cout << "healed\n";                      // runs last
+    player?->health += amount;                          // skipped when null
+    if (promote) player?->rank = Rank::Captain;
+}
 
 int main() {
-    int r = add(b=5, a=4);
+    Player ann;
+    ann.health = 95;
+    heal(&ann, promote=true);                           // named argument
+    // prints > healing
+    // prints healed
+
+    std::string state = match ann.health {
+        case 100 => "in full health";
+        case 0 ... 20 => "in danger";
+        default => "fine";
+    };
+    std::cout << $"{ann.name} is {state}\n";            // prints Ann is in full health
+    std::cout << stde::to_json(ann) << "\n";            // prints {"name":"Ann","rank":"Captain","health":100}
 }
 ```
 
-## Native decorators and reflection
+## Start
 
-Native decorators let you register classes and expose members so they can be accessed **at runtime** by name.
+Download cxxe from the
+[releases](https://github.com/oscar-soirey/cxx-Extended/releases), or build it
+with CMake and a C compiler (no other dependency):
 
-| Decorator | Purpose |
-|---|---|
-| `@register` | Registers the class in the factory. |
-| `@exposed` | Exposes a member to reflection. It must be `public`. |
-
-```cpp
-@register
-class A {
-public:
-    @exposed int health;
-};
+```sh
+git clone https://github.com/oscar-soirey/cxx-Extended && cd cxx-Extended
+cmake -S Compiler -B build && cmake --build build --config Release
 ```
 
-### Creating instances
+Then, with g++ or clang++ installed:
 
-```cpp
-// Instantiate by name
-A* obj = stde::factory_new("A");
-// transformed by cxxe into: new A()
-
-// Retrieve the type by name
-A* obj2 = new stde::factory_find("A")();
-// transformed by cxxe into: new A()
+```sh
+cxxe run Examples/hello.cppe             # build and run
+cxxe build main.cppe player.cppe -o game # several files
+cxxe translate main.cppe main.cpp        # only write the C++
 ```
 
-### Accessing exposed members
-
-```cpp
-obj->get_member("health") = 4;
-// transformed by cxxe into: obj->health = 4;
-```
-
-### Dynamic usage
-
-All of these are resolved **at runtime**, so the name can come from a source that is unknown at compile time.
-
-```cpp
-stde::factory_new(unknown_string);
-```
-
-> [!IMPORTANT]
-> An `@exposed` member must be `public`.
-
-## Custom decorators
-
-You can declare your own decorators. A decorator receives the decorated function (`func`) and wraps it as needed.
-
-```cpp
-void @my_decorator() -> func(int a) {
-    before();
-    func(a);
-    after();
-}
-```
-
-A decorator can also take **parameters**:
-
-```cpp
-void @my_decorator(/* decorator parameters */) -> func(int a) {
-    before();
-    func(a);
-    after();
-}
-```
-
-Usage:
-
-```cpp
-@my_decorator
-void work(int a) { /* ... */ }
-```
-
-> [!NOTE]
-> Support for **templates** on decorators is planned for a future release.
-
-## Lifecycle decorators
-
-Three standard decorators document the evolution of your API.
-
-| Decorator | Description |
-|---|---|
-| `@deprecated(msg)` | Marks an element as obsolete, with a message. |
-| `@since(version)` | Indicates the version in which the element was introduced. |
-| `@experimental(msg)` | Flags an unstable API that may change. |
-
-```cpp
-@since("1.2")
-@deprecated("Use load_v2() instead")
-void load();
-
-@experimental("The interface may change")
-void new_feature();
-```
-
-## Signals
-
-A `signal` detects changes to a variable and runs a block of code whenever it is modified. It works anywhere: global scope, classes, structs, and so on.
-
-```cpp
-int my_int = 0;
-
-signal: my_int {
-    var_changed();
-}
-```
-
-Inside a class:
-
-```cpp
-class Player {
-public:
-    int score = 0;
-
-    signal: score {
-        update_ui();
-    }
-};
-```
-
-## defer
-
-`defer` runs a block when the **current scope exits**, regardless of the exit path.
-
-```cpp
-void process() {
-    FILE* f = fopen("data.txt", "r");
-    defer { fclose(f); }
-
-    // ... use f ...
-}   // fclose(f) is called here
-```
-
-## Introspectable enums
-
-Enums are introspectable: `enum → string` conversion, `string → enum` conversion, and other reflection operations.
-
-```cpp
-enum class Color { Red, Green, Blue };
-```
-
-The available introspection functions notably cover:
-
-- `enum → string` conversion;
-- `string → enum` conversion;
-- other reflection utilities on the enum's values.
-
-## Properties (native getters/setters)
-
-Classes, structs and unions natively support properties with `get` and `set`, without boilerplate.
-
-The property and the variable are the same entity: they must use **exactly the same name**. Inside the `get` and `set` blocks, that name refers to the underlying variable, and `value` holds the assigned value.
-
-```cpp
-class Character {
-public:
-    int health = 100;
-
-    property health {
-        get { return health; }
-        set { health = clamp(value, 0, 100); }
-    }
-};
-```
-
-Usage:
-
-```cpp
-Character c;
-c.health = 150;    // calls the setter: health = 100
-int h = c.health;  // calls the getter
-```
-
-> [!IMPORTANT]
-> The property and the variable it wraps must share the same name.
-
-## Output redirection (IOutput)
-
-All outputs can be redirected natively, regardless of the mechanism used in the code:
-
-- `std::cout`
-- `printf`
-- `std::print`
-- and other standard outputs
-
-Redirection is based on the **`IOutput`** interface: implement it to send output to a file, an editor console, the network, a log, and so on.
-
-```cpp
-#include <ioutput>
-```
-
-## Standard library
-
-C++Extended ships a small standard library, available through dedicated headers.
-
-| Header | Purpose |
-|---|---|
-| `<ioutput>` | Redirects `std::cout`, `printf` and other outputs (see [Output redirection](#output-redirection-ioutput)). |
-| `<dynamic_list>` | Stores objects of different types in a single list. |
-
-```cpp
-#include <ioutput>
-#include <dynamic_list>
-```
-
-## CMake toolchain
-
-C++Extended integrates with **CMake** through a dedicated toolchain. Extended sources are processed by `cxxe` before the regular C++ compilation, so the language can be adopted in existing projects without changing the build system.
-
-### Runtime
-
-The CXXE runtime is embedded directly in `cxxe.exe`. The CMake toolchain therefore does not look for any `cxxe_runtime.cpp` or `cxxe_runtime.hpp` installed next to the module.
-
-`cxxe` provides the following commands to get the runtime files:
-
-```text
-cxxe runtime export <directory>
-cxxe runtime header <output.hpp|->
-cxxe runtime source <output.cpp|->
-```
-
-`runtime export` generates both files. With `-`, the content is written to stdout.
-
-### Usage
+With CMake, including Visual C++:
 
 ```cmake
+list(APPEND CMAKE_MODULE_PATH "/path/to/cxxe/CMake")
 include(CXXE)
-
-cxxe_add_executable(MyGame
-    src/main.cpp
-    src/player.cppe
-)
+cxxe_add_executable(game src/main.cppe src/util.cpp INCLUDE_DIRS include)
 ```
 
-`.cppe` files go through `cxxe`, then the generated C++ is compiled by the C++ compiler chosen by CMake. Regular `.cpp` files are listed alongside them as usual.
+The [VS Code extension](Tools/Extensions/Vscode/Source) gives highlighting,
+errors while typing, completion and navigation.
 
-### Using the toolchain
+## Features
 
-```bash
-cmake -S . -B build \
-  -DCMAKE_TOOLCHAIN_FILE=/path/to/CXXEToolchain.cmake \
-  -DCXXE_EXECUTABLE=/path/to/cxxe.exe
-cmake --build build
-```
-
-| Variable | Purpose |
+| | |
 |---|---|
-| `CMAKE_TOOLCHAIN_FILE` | Path to `CXXEToolchain.cmake`. |
-| `CXXE_EXECUTABLE` | Path to the `cxxe` executable. |
+| [Named arguments](docs/features.md#named-arguments) | `area(height=2, width=3)` |
+| [Properties](docs/features.md#properties) | `property health { get { … } set { … } }` |
+| [defer](docs/features.md#defer) | `defer fclose(file);` |
+| [Interpolated strings](docs/features.md#interpolated-strings) | `$"{name}: {ratio:.1%}"` |
+| [dynamic](docs/features.md#dynamic) | `dynamic value = 42; value = "text";` |
+| [match](docs/features.md#match) | on types, values, ranges, with guards; statement or expression |
+| [Null safety](docs/features.md#null-safety) | `player?->weapon?->damage ?? 5` |
+| [Custom decorators](docs/features.md#custom-decorators) | `@retry<NetworkError>(3)` |
+| [Reflection](docs/features.md#reflection) | `@register`, `@exposed`: objects and members by name |
+| [Enums](docs/features.md#enums) | `stde::enum_to_string(Color::Red)` |
+| [Serialization](docs/features.md#serialization) | `@serializable`, `stde::to_json(config)` |
+| [Lifecycle decorators](docs/features.md#lifecycle-decorators) | `@deprecated`, `@since`, `@experimental` |
+| [Headers](docs/features.md#headers) | `.hppe` files with all of this |
+| [Standard library](docs/stdlib.md) | `<json>`, `<text>`, `<file>`, `<event>`, `<ioutput>`, `<dynamic_list>`, `<stopwatch>` |
 
-## Concepts (roadmap)
+Signals (`signal:`), described in earlier versions of this page, were
+abandoned: a property with an [`<event>`](docs/stdlib.md#event) does the same.
 
-> [!WARNING]
-> The following items are **concepts** under consideration. Their syntax and behavior are not final, and they are not yet implemented.
+## Documentation
 
-### dynamic type
+- [Language reference](docs/features.md)
+- [Standard library](docs/stdlib.md)
+- [Installation, command line, CMake](docs/cli.md)
+- [Examples](Examples)
+- [Language server](docs/CXXE_LANGUAGE_SERVER.md)
+- [Contributing](CONTRIBUTING.md) and [architecture of the compiler](Compiler/README.md)
 
-A type whose actual type is known only at **runtime**, Python-style. It allows, for example, storing values of different types in a single container.
+The [skill](skills/cxx-extended/SKILL.md) teaches the language to AI assistants.
+Copy `skills/cxx-extended` to the skills folder of your assistant
+(`.claude/skills/` for Claude Code), or give it the file.
 
-```cpp
-std::vector<dynamic> items = { 42, "hello", 3.14 };
-```
+## Limits
 
-### Pattern matching
-
-A `match` statement handles a value according to its type. Inside each branch, the value is already cast to the matching type.
-
-```cpp
-match value {
-    int: printf("%d\n", value);  // value is already an int here
-}
-```
-
-### Null safety
-
-The `?->` operator replaces the manual null check before a member access.
-
-```cpp
-// Today
-if (player) player->update();
-
-// With null safety
-player?->update();
-```
-
-### JSON, XML and other data formats
-
-Native controls to work with common data formats (JSON, XML, etc.) directly from the language.
-
-### Automatic serialization
-
-The `@serializable` decorator will automatically generate serialization and deserialization for a class.
-
-```cpp
-@serializable
-class Config {
-public:
-    int width;
-    int height;
-};
-```
-
-## Notes and limitations
-
-- The examples in this documentation illustrate the syntax; the exact names of `stde` library functions may vary between versions.
-- An `@exposed` member must be `public`.
-- A `property` and the variable it wraps must share the same name.
-- Features marked "Concept" are not yet implemented.
+- `f(x = 1)` is a named argument when `f` has a parameter called `x`. To assign
+  a variable `x` there, write `f((x = 1))`. This is the only known case where
+  valid C++ changes meaning.
+- Macro definitions are not translated, and `#if` is not evaluated.
+- Class templates cannot be registered for reflection.
