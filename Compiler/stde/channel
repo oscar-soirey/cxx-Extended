@@ -1,0 +1,133 @@
+// <channel> - passes values from one task to another.
+//
+//   stde::Channel<std::string> lines(100);      // holds at most 100 values
+//   auto reader = spawn { while (auto s = read()) lines.send(*s); lines.close(); };
+//   for (auto& line : lines) handle(line);      // until it is closed and empty
+//
+// Copies of a Channel refer to the same queue. Any number of tasks can send
+// and receive.
+
+#ifndef CXXE_STDE_CHANNEL
+#define CXXE_STDE_CHANNEL
+
+#include "task"
+
+#include <condition_variable>
+#include <cstddef>
+#include <deque>
+#include <iterator>
+#include <limits>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <utility>
+
+namespace stde {
+
+template <class T>
+class Channel {
+    struct State {
+        std::mutex mutex;
+        std::condition_variable not_empty, not_full;
+        std::deque<T> queue;
+        std::size_t capacity;
+        bool closed = false;
+    };
+    std::shared_ptr<State> state_;
+
+public:
+    /// send() waits while there are `capacity` values that nobody received.
+    explicit Channel(std::size_t capacity = std::numeric_limits<std::size_t>::max()) : state_(std::make_shared<State>()) {
+        state_->capacity = capacity ? capacity : 1;
+    }
+
+    /// Returns false, and drops the value, when the channel is closed.
+    bool send(T value) const {
+        State& s = *state_;
+        std::unique_lock<std::mutex> lock(s.mutex);
+        if (s.queue.size() >= s.capacity && !s.closed) {
+            const detail::Pool::Blocking blocking;
+            s.not_full.wait(lock, [&] { return s.queue.size() < s.capacity || s.closed; });
+        }
+        if (s.closed) return false;
+        s.queue.push_back(std::move(value));
+        lock.unlock();
+        s.not_empty.notify_one();
+        return true;
+    }
+    /// Waits for a value. Nothing when the channel is closed and empty.
+    std::optional<T> receive() const {
+        State& s = *state_;
+        std::unique_lock<std::mutex> lock(s.mutex);
+        if (s.queue.empty() && !s.closed) {
+            const detail::Pool::Blocking blocking;
+            s.not_empty.wait(lock, [&] { return !s.queue.empty() || s.closed; });
+        }
+        return take(lock);
+    }
+    /// Does not wait.
+    std::optional<T> try_receive() const {
+        std::unique_lock<std::mutex> lock(state_->mutex);
+        return take(lock);
+    }
+    /// No more values: the receivers stop once they have taken the last ones.
+    void close() const {
+        {
+            std::lock_guard<std::mutex> lock(state_->mutex);
+            state_->closed = true;
+        }
+        state_->not_empty.notify_all();
+        state_->not_full.notify_all();
+    }
+    bool closed() const {
+        std::lock_guard<std::mutex> lock(state_->mutex);
+        return state_->closed;
+    }
+    std::size_t size() const {
+        std::lock_guard<std::mutex> lock(state_->mutex);
+        return state_->queue.size();
+    }
+
+    /// Receives the values one after the other.
+    class iterator {
+        const Channel* channel_ = nullptr;
+        std::optional<T> value_;
+
+    public:
+        using iterator_category = std::input_iterator_tag;
+        using value_type = T;
+        using difference_type = std::ptrdiff_t;
+        using pointer = T*;
+        using reference = T&;
+
+        iterator() = default;
+        explicit iterator(const Channel* channel) : channel_(channel), value_(channel->receive()) {}
+        T& operator*() { return *value_; }
+        T* operator->() { return &*value_; }
+        iterator& operator++() {
+            value_ = channel_->receive();
+            return *this;
+        }
+        void operator++(int) { ++*this; }
+        // only meaningful against end()
+        friend bool operator==(const iterator& a, const iterator& b) { return a.value_.has_value() == b.value_.has_value(); }
+        friend bool operator!=(const iterator& a, const iterator& b) { return !(a == b); }
+    };
+    iterator begin() const { return iterator(this); }
+    iterator end() const { return iterator(); }
+
+private:
+    std::optional<T> take(std::unique_lock<std::mutex>& lock) const {
+        State& s = *state_;
+        if (s.queue.empty()) return std::nullopt;
+        std::optional<T> value(std::move(s.queue.front()));
+        s.queue.pop_front();
+        lock.unlock();
+        s.not_full.notify_one();
+        return value;
+    }
+};
+
+} // namespace stde
+
+#endif // CXXE_STDE_CHANNEL
