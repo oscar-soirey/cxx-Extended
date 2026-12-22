@@ -12,6 +12,7 @@
 #include "Ir/Ir.h"
 #include "Lexer/Lexer.h"
 #include "Parser/Parser.h"
+#include "Sema/Properties.h"
 #include "Sema/Resolve.h"
 
 void build_ir_from_cpp(IR *ir, const char *path, const char *const *include_dirs, size_t include_dir_n) {
@@ -42,7 +43,7 @@ void build_ir_from_memory(IR *ir, const char *path, uint8_t *source, size_t size
         }
         ir_free(&imported);
     }
-    resolve_native_features(ir);
+    resolve_decorators(ir);
     resolve_named_args(ir);
-    check_named_calls(ir);
+    resolve_properties(ir);
 }
