@@ -27,6 +27,10 @@ int64_t find_custom_decorator(const IR *ir, const IRNode *use);
 int64_t nth_child(const IR *ir, const IRNode *n, NodeKind kind, size_t k);
 size_t count_children(const IR *ir, const IRNode *n, NodeKind kind);
 
+/* Argument given by the use of a custom decorator to one of its parameters, by
+   position or by name. Returns 0 when it is left to its default value. */
+int decorator_argument(const IR *ir, const IRNode *use, const IRNode *param, size_t index, size_t *a, size_t *b);
+
 /* ---- Named arguments ---- */
 
 /* Argument layout chosen for a call using named arguments. slot[i] is the

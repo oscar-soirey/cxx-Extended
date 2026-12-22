@@ -1,0 +1,3 @@
+void @tag(int a, int b = 2) -> func(...) { func(...); }
+@tag(a=1, c=3) // error: decorator 'tag' has no parameter named 'c'
+void f() {}

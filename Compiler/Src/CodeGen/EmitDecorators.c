@@ -141,9 +141,8 @@ static int returns_a_value(const TokenVec *tv, size_t a, size_t b) {
    when the decorator comes from an included header. */
 static void emit_decorator_body(Emit *e, Emit *d, const IRNode *cd, const IRNode *use, const Target *t, const char *callee) {
     const IR *ir = e->ir;
-    const TokenVec *tv = &ir->tokens;
     int64_t tpl_decl = nth_child(d->ir, cd, N_TEMPLATE, 0), tpl_use = nth_child(ir, use, N_DECORATOR_TEMPLATE, 0), target = nth_child(d->ir, cd, N_DECORATOR_TARGET, 0);
-    size_t params = count_children(d->ir, cd, N_PARAM_DECL), k, next = 0, args_end = 0, s, a, owned_n = 0;
+    size_t params = count_children(d->ir, cd, N_PARAM_DECL), k, s, a, owned_n = 0;
     size_t cap = params + 260;
     Substitution *subst = (Substitution *)xcalloc(cap, sizeof(*subst)), *saved = d->subst;
     char **owned = (char **)xcalloc(cap, sizeof(*owned));
@@ -173,15 +172,11 @@ static void emit_decorator_body(Emit *e, Emit *d, const IRNode *cd, const IRNode
         }
     }
     /* Decorator parameters become local variables with a unique name. */
-    if (tok_is(tv, (size_t)use->last_tok, ")")) {
-        next = tok_match(tv, (size_t)use->last_tok) + 1;
-        args_end = (size_t)use->last_tok - 1;
-    }
     for (k = 0; k < params && n < cap; ++k) {
         const IRNode *p = &d->ir->nodes[nth_child(d->ir, cd, N_PARAM_DECL, k)];
         char *value = NULL, *type, name[160];
         size_t type_last = (size_t)p->last_tok, i;
-        if (next && next <= args_end && tok_next_item(tv, &next, args_end, 1, &s, &a)) value = range_text(e, s, a);
+        if (decorator_argument(ir, use, p, k, &s, &a)) value = range_text(e, s, a);
         if (!p->name || !*p->name) { free(value); continue; }
         for (i = (size_t)p->first_tok; i <= (size_t)p->last_tok; ++i) if (tok_is(&d->ir->tokens, i, p->name)) { type_last = i - 1; break; }
         d->subst = subst;

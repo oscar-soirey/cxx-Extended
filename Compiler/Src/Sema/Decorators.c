@@ -98,6 +98,48 @@ static int argument_range(const IR *ir, const IRNode *d, size_t *a, size_t *b) {
     return 1;
 }
 
+int decorator_argument(const IR *ir, const IRNode *use, const IRNode *param, size_t index, size_t *a, size_t *b) {
+    const TokenVec *tv = &ir->tokens;
+    size_t first, last, next, s, e, k = 0;
+    if (!argument_range(ir, use, &first, &last)) return 0;
+    for (next = first; tok_next_item(tv, &next, last, 1, &s, &e); ++k) {
+        int named = tok_is_ident(tv, s) && tok_is(tv, s + 1, "=");
+        if (named ? !str_eq(param->name, tok_text(tv, s)) : k != index) continue;
+        *a = named ? s + 2 : s;
+        *b = e;
+        return 1;
+    }
+    return 0;
+}
+
+static void check_arguments(const IR *ir, const IRNode *d, const IRNode *cd) {
+    const TokenVec *tv = &ir->tokens;
+    size_t params = count_children(ir, cd, N_PARAM_DECL), args = 0, k, a, b, s, e;
+    int named = 0;
+    if (argument_range(ir, d, &a, &b)) {
+        size_t next = a;
+        for (; tok_next_item(tv, &next, b, 1, &s, &e); ++args) {
+            size_t x, y;
+            if (!tok_is_ident(tv, s) || !tok_is(tv, s + 1, "=")) {
+                if (named) ir_die_at(ir, s, "positional argument after a named one");
+                continue;
+            }
+            named = 1;
+            for (k = 0; k < params && !str_eq(ir->nodes[nth_child(ir, cd, N_PARAM_DECL, k)].name, tok_text(tv, s)); ++k) {}
+            if (k == params) ir_die_at(ir, s, "decorator '%s' has no parameter named '%s'", d->name, tok_text(tv, s));
+            if (decorator_argument(ir, d, &ir->nodes[nth_child(ir, cd, N_PARAM_DECL, k)], k, &x, &y) && x != s + 2)
+                ir_die_at(ir, s, "argument '%s' is given twice", tok_text(tv, s));
+        }
+    }
+    for (k = 0; k < params && args <= params; ++k) {
+        const IRNode *param = &ir->nodes[nth_child(ir, cd, N_PARAM_DECL, k)];
+        if ((param->flags & NF_PARAM_HAS_DEFAULT) || decorator_argument(ir, d, param, k, &a, &b)) continue;
+        if (named) ir_die_at(ir, d->first_tok, "missing argument '%s' of decorator '%s'", param->name, d->name);
+        break;
+    }
+    if (args > params || k < params) ir_die_at(ir, d->first_tok, "decorator '%s' expects %zu argument(s), got %zu", d->name, params, args);
+}
+
 static void check_lifecycle(const IR *ir, const IRNode *d, const IRNode *t) {
     size_t a, b, i;
     int since = str_eq(d->name, "since");
@@ -135,7 +177,7 @@ static int same_type(const char *a, const char *b) {
 static void check_custom(const IR *ir, const IRNode *d, const IRNode *cd, const IRNode *fn) {
     const char *name = d->name;
     int64_t tpl = nth_child(ir, d, N_DECORATOR_TEMPLATE, 0), decl_tpl = nth_child(ir, cd, N_TEMPLATE, 0), target;
-    size_t given = tpl >= 0 ? count_children(ir, &ir->nodes[tpl], N_DECORATOR_TEMPLATE_ARG) : 0, expected = 0, a, b, args = 0, params, k;
+    size_t given = tpl >= 0 ? count_children(ir, &ir->nodes[tpl], N_DECORATOR_TEMPLATE_ARG) : 0, expected = 0, k;
     if ((fn->kind != N_FUNCTION && fn->kind != N_METHOD) || fn->tok_b == UINT64_MAX)
         ir_die_at(ir, d->first_tok, "custom decorator '%s' can only be applied to a function or method with a body", name);
     if (decl_tpl >= 0) {
@@ -146,13 +188,7 @@ static void check_custom(const IR *ir, const IRNode *d, const IRNode *cd, const 
         if (!expected) ir_die_at(ir, d->first_tok, "custom decorator '%s' is not templated but received %zu template argument(s)", name, given);
         ir_die_at(ir, d->first_tok, "custom decorator '%s' expects %zu template argument(s), got %zu", name, expected, given);
     }
-    if (argument_range(ir, d, &a, &b)) {
-        size_t next = a, s, e;
-        while (tok_next_item(&ir->tokens, &next, b, 1, &s, &e)) args++;
-    }
-    params = count_children(ir, cd, N_PARAM_DECL);
-    if (args > params || (args < params && !(ir->nodes[nth_child(ir, cd, N_PARAM_DECL, args)].flags & NF_PARAM_HAS_DEFAULT)))
-        ir_die_at(ir, d->first_tok, "decorator '%s' expects %zu argument(s), got %zu", name, params, args);
+    check_arguments(ir, d, cd);
     target = nth_child(ir, cd, N_DECORATOR_TARGET, 0);
     if (target < 0 || (ir->nodes[target].flags & NF_DECORATOR_VARIADIC)) return;
     /* A fixed func(int a) signature must match the decorated function. */

@@ -30,6 +30,9 @@ int add(int x, int y) { return x + y; }
 @log("b", 2)
 void nothing() { trace += "n"; }
 
+@log(times=2, tag="c")
+void named() {}
+
 @twice
 int increment(int value) { return value + 1; }
 
@@ -75,6 +78,9 @@ int main() {
     trace = "";
     nothing();
     CHECK(trace == "bbn.");
+    trace = "";
+    named();
+    CHECK(trace == "cc.");
     CHECK(increment(4) == 10);
     CHECK(flaky() == 42 && calls == 2);
     run();
