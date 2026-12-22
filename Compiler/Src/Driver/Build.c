@@ -71,6 +71,7 @@ static const char *base_name(const char *path) {
     return b;
 }
 
+/* sprintf into a new string. */
 static char *format_path(const char *fmt, ...) {
     va_list ap;
     int n;
@@ -120,6 +121,7 @@ static void scan_plain_file(Translation *t, const char *path) {
     ir_free(&ir);
 }
 
+/* Translates one file, then the headers it includes. */
 static void write_translation(Translation *t, const char *source, const char *output) {
     IR ir;
     char *dir = path_dirname0(output);
@@ -135,6 +137,7 @@ static void write_translation(Translation *t, const char *source, const char *ou
     ir_free(&ir);
 }
 
+/* Translates `header` into `output`, once for the whole program. */
 static void add_header(Translation *t, const char *header, const char *output) {
     size_t i;
     if (path_list_has(t->files, output)) return;
@@ -183,6 +186,7 @@ static void translate_includes(Translation *t, const IR *ir, const char *source,
     free(dir);
 }
 
+/* Adds a quoted argument to a command line for the shell of the system. */
 static void put_argument(Str *cmd, const char *arg) {
     if (cmd->len) str_ch(cmd, ' ');
     str_ch(cmd, '"');
@@ -215,6 +219,7 @@ static int run_shell(const char *command) {
 #endif
 }
 
+/* $CXX, else g++, else clang++. */
 static const char *cpp_compiler(void) {
     const char *cxx = getenv("CXX");
     if (cxx && *cxx) return cxx;
@@ -235,6 +240,8 @@ typedef struct {
     const char *work;   /* directory of the generated files */
 } BuildPlan;
 
+/* Translates every source, then runs one command that compiles and links
+   everything, with the runtime. */
 static int build_program(const BuildPlan *plan, const BuildOptions *o, PathList *done) {
     Str cmd;
     size_t i;
@@ -294,6 +301,8 @@ static int build_program(const BuildPlan *plan, const BuildOptions *o, PathList 
     return result ? 1 : 0;
 }
 
+/* Sorts the arguments between sources, options of cxxe, and options for the
+   C++ compiler, which are passed on. */
 int cxxe_build(int argc, char **argv, const BuildOptions *options) {
     BuildOptions o = *options;
     BuildPlan plan;
@@ -346,6 +355,8 @@ static const char *temporary_directory(void) {
     return "/tmp";
 }
 
+/* Builds in a temporary directory, runs the program, removes everything and
+   gives its exit code. */
 int cxxe_run(int argc, char **argv, const BuildOptions *o) {
     BuildPlan plan;
     PathList done = { NULL, 0 };
