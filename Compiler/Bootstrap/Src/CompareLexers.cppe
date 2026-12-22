@@ -1,0 +1,108 @@
+/*
+ * Bootstrap/Src/CompareLexers.cppe
+ *
+ * Reads files with the C lexer and with the C++Extended one, on every core,
+ * and compares their tokens.
+ *
+ *   compare_lexers [--json] files or folders...
+ */
+
+#include <algorithm>
+#include <filesystem>
+#include <iostream>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+#include <file>
+#include <guarded>
+#include <json>
+#include <stopwatch>
+
+#include "Interface.hppe"
+
+extern "C" {
+#include "Lexer/Lexer.h"
+/* Lexer.c, compiled a second time under other names (see CMakeLists.txt). */
+void reference_lex_cpp(const uint8_t* source, size_t size, TokenVec* out);
+void reference_tokens_free(TokenVec* tokens);
+}
+
+namespace fs = std::filesystem;
+
+@serializable struct Report {
+    std::size_t files = 0, bytes = 0, tokens = 0;
+    double c_seconds = 0, cxxe_seconds = 0; /* added over all the threads */
+    std::vector<std::string> differences;
+
+    property bool identical { get { return differences.empty(); } }
+
+    void add(const Report& other) {
+        files += other.files;
+        bytes += other.bytes;
+        tokens += other.tokens;
+        c_seconds += other.c_seconds;
+        cxxe_seconds += other.cxxe_seconds;
+        differences.insert(differences.end(), other.differences.begin(), other.differences.end());
+    }
+};
+
+bool same(const Token& a, const Token& b) {
+    return a.kind == b.kind && a.line == b.line && a.column == b.column && a.byte_start == b.byte_start && a.byte_end == b.byte_end
+        && a.match == b.match && std::string_view(a.text) == b.text && std::string_view(a.trivia) == b.trivia;
+}
+
+Report compare(const std::string& path) {
+    const std::string source = stde::read_text(path);
+    auto* bytes = reinterpret_cast<const uint8_t*>(source.data());
+    TokenVec expected{}, actual{};
+    defer { reference_tokens_free(&expected); tokens_free(&actual); }
+
+    Report report;
+    report.files = 1;
+    report.bytes = source.size();
+    report.c_seconds = stde::measure([&] { reference_lex_cpp(bytes, source.size(), &expected); });
+    report.cxxe_seconds = stde::measure([&] { lex_cpp(bytes, source.size(), &actual); });
+    report.tokens = expected.n;
+
+    const std::span left(expected.v, expected.n), right(actual.v, actual.n);
+    const auto [a, b] = std::mismatch(left.begin(), left.end(), right.begin(), right.end(), same);
+    if (a != left.end()) report.differences.push_back($"{path}:{a->line}:{a->column}: '{a->text}' is different");
+    else if (b != right.end()) report.differences.push_back($"{path}: too many tokens");
+    return report;
+}
+
+std::vector<std::string> find_files(const std::vector<std::string>& paths) {
+    std::vector<std::string> files;
+    for (const std::string& path : paths) {
+        if (!fs::is_directory(path)) { files.push_back(path); continue; }
+        for (const auto& entry : fs::recursive_directory_iterator(path, fs::directory_options::skip_permission_denied))
+            if (entry.is_regular_file()) files.push_back(entry.path().string());
+    }
+    return files;
+}
+
+int main(int argc, char** argv) {
+    std::vector<std::string> arguments(argv + 1, argv + argc);
+    const bool json = std::erase(arguments, "--json") > 0;
+    const std::vector<std::string> files = find_files(arguments);
+    if (files.empty()) {
+        std::cerr << "usage: compare_lexers [--json] files or folders...\n";
+        return 2;
+    }
+
+    stde::Guarded<Report> total;
+    parallel for (const std::string& file : files) {
+        const Report report = compare(file);
+        total.lock()->add(report);
+    }
+
+    const Report result = *total.lock();
+    if (json) std::cout << stde::to_json(result).dump(2) << "\n";
+    else {
+        for (const std::string& difference : result.differences) std::cout << difference << "\n";
+        std::cout << $"{result.files} files, {result.tokens} tokens, {result.differences.size()} differences\n"
+                  << $"C: {result.c_seconds:.2f} s, C++Extended: {result.cxxe_seconds:.2f} s\n";
+    }
+    return result.identical ? 0 : 1;
+}
