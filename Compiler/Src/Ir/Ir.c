@@ -58,6 +58,7 @@ static void ir_free_nodes(IR *ir) {
     ir->node_count = ir->node_cap = 0;
 }
 
+/* The tokens and the source of dst do not change. */
 void ir_replace_nodes(IR *dst, IR *src) {
     ir_free_nodes(dst);
     dst->nodes = src->nodes;
@@ -75,6 +76,8 @@ void ir_free(IR *ir) {
     memset(ir, 0, sizeof(*ir));
 }
 
+/* The node is not a child of `parent` yet: see ir_add_child. Nodes are
+   designated by their index, because the array moves when it grows. */
 int64_t ir_add_node(IR *ir, NodeKind kind, uint64_t first, uint64_t last, int64_t parent) {
     IRNode n;
     memset(&n, 0, sizeof(n));
@@ -92,6 +95,7 @@ int64_t ir_add_node(IR *ir, NodeKind kind, uint64_t first, uint64_t last, int64_
     return (int64_t)ir->node_count++;
 }
 
+/* Links child at the end of the list of children of parent. */
 void ir_add_child(IR *ir, int64_t parent, int64_t child) {
     IRNode *p = &ir->nodes[parent];
     IRNode *c = &ir->nodes[child];
@@ -115,6 +119,8 @@ static int has_body_table_entry(const IRNode *n) {
     return is_function(n->kind) || n->kind == N_PROPERTY_GET || n->kind == N_PROPERTY_SET || n->kind == N_CUSTOM_DECORATOR;
 }
 
+/* Built at the first call, after the parse. Without it, each lookup would go
+   through all the nodes. */
 const IRIndex *ir_index(const IR *ir) {
     IRIndex *x;
     size_t i, t;
