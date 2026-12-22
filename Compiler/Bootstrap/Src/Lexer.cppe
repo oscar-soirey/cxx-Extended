@@ -1,0 +1,311 @@
+/*
+ * Bootstrap/Src/Lexer.cppe
+ *
+ * The lexer of cxxe, written in C++Extended. Replaces Compiler/Src/Lexer/Lexer.c
+ * and gives the same tokens.
+ *
+ * It is the part that reads untrusted bytes, so it is `safe`: an index outside
+ * the source throws instead of reading other memory. The only `unsafe` code is
+ * the conversion to the structures of the C compiler, at the end.
+ */
+
+#include <cctype>
+#include <cstdint>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "Interface.hppe"
+
+extern "C" {
+#include "Lexer/Lexer.h"
+}
+
+namespace {
+
+using namespace std::literals;
+
+/* Nested $"...{ $"...{" beyond this are read as plain text, as in Lexer.c. */
+constexpr std::size_t max_interpolation_depth = 32;
+
+safe bool is_space(char c) { return std::isspace(static_cast<unsigned char>(c)) != 0; }
+safe bool is_digit(char c) { return std::isdigit(static_cast<unsigned char>(c)) != 0; }
+safe bool is_word_start(char c) { return c == '_' || std::isalpha(static_cast<unsigned char>(c)) || static_cast<unsigned char>(c) >= 0x80; }
+safe bool is_word(char c) { return is_word_start(c) || is_digit(c); }
+
+/* A token without its text: positions in the source need no memory. */
+struct Piece {
+    TokenKind kind = TK_EOF;
+    std::uint32_t line = 1, column = 1;
+    std::size_t trivia = 0, begin = 0, end = 0; /* trivia..begin, then begin..end */
+};
+
+safe class Scanner {
+public:
+    explicit Scanner(std::string_view text) : source(text) {
+        if (source.substr(0, 3) == "\xEF\xBB\xBF"sv) position = 3; /* a byte order mark is trivia */
+    }
+
+    /* The last token is TK_EOF; its trivia holds the end of the file. */
+    std::vector<Piece> scan() {
+        std::vector<Piece> pieces;
+        std::size_t trivia = 0;
+        do {
+            skip_trivia();
+            Piece piece{line=line, column=column, trivia=trivia, begin=position};
+            if (!this->finished) piece.kind = read_token();
+            piece.end = trivia = position;
+            pieces.push_back(piece);
+        } while (pieces.back().kind != TK_EOF);
+        return pieces;
+    }
+
+private:
+    std::string_view source;
+    std::size_t position = 0;
+    std::uint32_t line = 1, column = 1;
+    std::vector<int> interpolations; /* brackets open in the expression of each $"...{ */
+
+    property bool finished { get { return position >= source.size(); } }
+    property char current { get { return peek(0); } }
+    property std::string_view rest { get { return source.substr(position); } }
+
+    /* '\0' after the end. */
+    char peek(std::size_t distance) const {
+        return distance < source.size() - position ? source[position + distance] : '\0';
+    }
+
+    bool looking_at(std::string_view text) const { return this->rest.substr(0, text.size()) == text; }
+
+    void advance(std::size_t count = 1) {
+        for (; count && !this->finished; --count) {
+            if (source[position++] == '\n') { line++; column = 1; }
+            else column++;
+        }
+    }
+
+    void advance_past(std::string_view end) {
+        while (!this->finished && !looking_at(end)) advance();
+        advance(end.size());
+    }
+
+    void skip_trivia() {
+        while (!this->finished) {
+            if (is_space(this->current)) advance();
+            else if (looking_at("\\\n") || looking_at("\\\r\n")) advance(2);
+            else if (looking_at("//")) while (!this->finished && this->current != '\n') advance();
+            else if (looking_at("/*")) { advance(2); advance_past("*/"); }
+            else return;
+        }
+    }
+
+    TokenKind read_token() {
+        const char c = this->current;
+        if (at_directive()) { read_directive(); return TK_PP; }
+        if (looking_at("$\"")) { advance(2); return read_interpolated_text(first=true); }
+        if (!interpolations.empty()) {
+            int& open = interpolations.back();
+            /* `}`, or the `:` of a format, ends the expression. */
+            if (open == 0 && (c == '}' || (c == ':' && peek(1) != ':'))) {
+                interpolations.pop_back();
+                if (c == ':') while (!this->finished && "}\"\n"sv.find(this->current) == std::string_view::npos) advance();
+                if (this->current == '}') advance();
+                return read_interpolated_text(first=false);
+            }
+            match c {
+                case '{', '(', '[': open++;
+                case '}', ')', ']': if (open) open--;
+                default: ;
+            }
+        }
+        if (is_word_start(c)) return read_word();
+        if (is_digit(c) || (c == '.' && is_digit(peek(1)))) { read_number(); return TK_NUMBER; }
+        if (c == '"' || c == '\'') return read_literal(prefix=0, raw=false);
+        advance(operator_length());
+        return TK_PUNCT;
+    }
+
+    /* The longest operator wins: `?->` before `?`. */
+    std::size_t operator_length() const {
+        static constexpr std::string_view operators[] = {
+            "<=>", "...", "<<=", ">>=", "->*", "?->", "::", "->", ".*", "++", "--", "&&", "||", "<<", ">>",
+            "<=", ">=", "==", "!=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "##", "??", "=>"
+        };
+        for (std::string_view text : operators) if (looking_at(text)) return text.size();
+        return 1;
+    }
+
+    /* Identifier, or literal with a prefix: u8"x", LR"(x)", U'x'. */
+    TokenKind read_word() {
+        static constexpr std::string_view prefixes[] = { "u8R", "uR", "UR", "LR", "R", "u8", "u", "U", "L" };
+        for (std::string_view prefix : prefixes) {
+            if (!looking_at(prefix)) continue;
+            const bool raw = prefix.back() == 'R';
+            const char quote = peek(prefix.size());
+            if (quote == '"' || (quote == '\'' && !raw)) return read_literal(prefix.size(), raw=raw);
+        }
+        while (is_word(this->current)) advance();
+        return TK_IDENTIFIER;
+    }
+
+    TokenKind read_literal(std::size_t prefix, bool raw) {
+        advance(prefix);
+        const char quote = this->current;
+        if (raw) read_raw_string(); else read_quoted();
+        if (is_word_start(this->current)) while (is_word(this->current)) advance(); /* suffix: "x"sv */
+        return quote == '"' ? TK_STRING : TK_CHAR;
+    }
+
+    /* An unterminated literal stops at the end of the line: the C++ compiler
+       reports it. */
+    void read_quoted() {
+        const char quote = this->current;
+        advance();
+        while (!this->finished) {
+            const char c = this->current;
+            if (c == '\\' && position + 1 < source.size()) { advance(2); continue; }
+            if (c == '\n') return;
+            advance();
+            if (c == quote) return;
+        }
+    }
+
+    /* "delimiter( ... )delimiter" */
+    void read_raw_string() {
+        std::size_t length = 0;
+        while (position + 1 + length < source.size() && peek(length + 1) != '(' && length <= 16) length++;
+        const std::string end = $"){source.substr(position + 1, length)}\"";
+        advance(length + 2);
+        advance_past(end);
+    }
+
+    /* 1'000, 0x1p-3, 1.5e+3f. */
+    void read_number() {
+        const bool hexadecimal = looking_at("0x") || looking_at("0X");
+        char previous = '\0';
+        while (!this->finished) {
+            const char c = this->current;
+            const bool exponent = match previous {
+                case 'e', 'E' => !hexadecimal; /* 0x1E+2 is an addition */
+                case 'p', 'P' => true;
+                default => false;
+            };
+            if (is_word(c) || c == '.' || ((c == '+' || c == '-') && exponent)) advance();
+            else if (c == '\'' && previous && is_word(peek(1))) advance(2);
+            else return;
+            previous = source[position - 1];
+        }
+    }
+
+    /* A `#` that is the first character of its line. */
+    bool at_directive() const {
+        if (this->current != '#') return false;
+        const std::string_view before = source.substr(0, position);
+        const std::size_t newline = before.rfind('\n');
+        for (char c : before.substr(newline == std::string_view::npos ? 0 : newline + 1)) if (!is_space(c)) return false;
+        return true;
+    }
+
+    /* Up to the end of the line, with its continuations and comments. */
+    void read_directive() {
+        bool in_comment = false;
+        while (!this->finished && this->current != '\n' && !looking_at("\r\n")) {
+            if (looking_at("\\\n")) advance(2);
+            else if (looking_at("\\\r\n")) advance(3);
+            else if (this->current == '"') read_quoted();
+            else if (looking_at("//")) { in_comment = true; advance(2); }
+            else if (!in_comment && looking_at("/*")) { advance(2); advance_past("*/"); }
+            else advance();
+        }
+    }
+
+    /* Text of $"..." up to the next `{` or to the closing quote. `{{` and `}}`
+       are ordinary braces. */
+    TokenKind read_interpolated_text(bool first) {
+        while (!this->finished) {
+            const char c = this->current;
+            if (c == '\\' || looking_at("{{") || looking_at("}}")) { advance(2); continue; }
+            if (c == '\n') break;
+            advance();
+            if (c == '{' && interpolations.size() < max_interpolation_depth) {
+                interpolations.push_back(0);
+                return first ? TK_INTERP_BEGIN : TK_INTERP_MID;
+            }
+            if (c == '"') break;
+        }
+        return first ? TK_STRING : TK_INTERP_END;
+    }
+};
+
+/* Finds the bracket that closes each one. Every branch of an #if starts from
+   the brackets open at the #if: `#if A f( #else g( #endif x )`. */
+safe void link_brackets(std::span<Token> tokens) {
+    std::vector<std::size_t> open;
+    std::vector<std::vector<std::size_t>> conditionals;
+    for (Token& token : tokens) token.match = TOKEN_NO_MATCH;
+    for (std::size_t i = 0; i < tokens.size(); ++i) {
+        const std::string_view text = tokens[i].text;
+        if (tokens[i].kind == TK_PP) {
+            std::string_view word = text;
+            while (!word.empty() && (word.front() == '#' || is_space(word.front()))) word.remove_prefix(1);
+            if (word.starts_with("if")) conditionals.push_back(open);
+            else if (conditionals.empty()) continue;
+            else if (word.starts_with("el")) open = conditionals.back();
+            else if (word.starts_with("endif") && (word.size() == 5 || !std::isalpha(static_cast<unsigned char>(word[5])))) conditionals.pop_back();
+            continue;
+        }
+        if (tokens[i].kind != TK_PUNCT || text.size() != 1) continue;
+        const char opening = match text[0] {
+            case '(', '[', '{' => (open.push_back(i), '\0');
+            case ')' => '(';
+            case ']' => '[';
+            case '}' => '{';
+            default => '\0';
+        };
+        if (!opening) continue;
+        /* When a closing bracket is missing, look for the opening one further up. */
+        std::size_t depth = open.size();
+        while (depth && std::string_view(tokens[open[depth - 1]].text)[0] != opening) depth--;
+        if (!depth) continue;
+        const std::size_t begin = open[depth - 1];
+        tokens[begin].match = i;
+        tokens[i].match = begin;
+        open.resize(depth - 1);
+    }
+}
+
+} // namespace
+
+/* ------------------------------------------------------------------------- */
+/* Interface with the C compiler                                              */
+/* ------------------------------------------------------------------------- */
+
+@bootstrap::c_boundary
+extern "C" void tokens_link_brackets(TokenVec* tokens) { link_brackets(std::span(tokens->v, tokens->n)); }
+
+@bootstrap::c_boundary
+extern "C" void lex_cpp(const uint8_t* bytes, size_t size, TokenVec* out) {
+    const std::string_view source(reinterpret_cast<const char*>(bytes), size);
+    const std::vector<Piece> pieces = Scanner(source).scan();
+    auto copy = [&](std::size_t begin, std::size_t end) { return xstrndup0(source.data() + begin, end - begin); };
+    out->n = out->cap = pieces.size();
+    out->v = static_cast<Token*>(xcalloc(out->cap, sizeof(Token)));
+    for (std::size_t i = 0; i < pieces.size(); ++i) {
+        const Piece& piece = pieces[i];
+        out->v[i] = Token{
+            kind=static_cast<std::uint32_t>(piece.kind), line=piece.line, column=piece.column, byte_start=piece.begin, byte_end=piece.end,
+            trivia=copy(piece.trivia, piece.begin), text=copy(piece.begin, piece.end), match=TOKEN_NO_MATCH
+        };
+    }
+    tokens_link_brackets(out);
+}
+
+extern "C" void tokens_free(TokenVec* tokens) {
+    for (Token& token : std::span(tokens->v, tokens->n)) {
+        free(token.trivia);
+        free(token.text);
+    }
+    free(tokens->v);
+    *tokens = {};
+}
