@@ -42,6 +42,15 @@
 #define CXXE_EXPERIMENTAL(message) [[deprecated("experimental: " message)]]
 #endif
 
+// An empty member that takes no place in its class.
+#if defined(_MSC_VER)
+#define CXXE_NO_UNIQUE_ADDRESS [[msvc::no_unique_address]]
+#elif defined(__has_cpp_attribute) && __has_cpp_attribute(no_unique_address)
+#define CXXE_NO_UNIQUE_ADDRESS [[no_unique_address]]
+#else
+#define CXXE_NO_UNIQUE_ADDRESS
+#endif
+
 namespace stde {
 
 // ---------------------------------------------------------------------------
@@ -1104,6 +1113,24 @@ constexpr void check_index(const I& index, std::size_t size, const char* file, i
     if (static_cast<std::size_t>(index) >= size)
         safety_failure("index " + std::to_string(index) + " is out of range (size " + std::to_string(size) + ")", file, line);
 }
+
+/// Value of an `own` variable given to something of type To: a conversion, a
+/// view or a reference, but not a copy.
+template <class To, class T>
+constexpr T&& not_copied(T&& value) noexcept {
+    static_assert(!std::is_same_v<std::remove_cv_t<To>, remove_cvref_t<T>>,
+                  "own: this variable cannot be copied. Use std::move to give it away, or a reference");
+    return static_cast<T&&>(value);
+}
+
+/// Member that makes its class move-only.
+struct MoveOnly {
+    MoveOnly() = default;
+    MoveOnly(const MoveOnly&) = delete;
+    MoveOnly& operator=(const MoveOnly&) = delete;
+    MoveOnly(MoveOnly&&) = default;
+    MoveOnly& operator=(MoveOnly&&) = default;
+};
 
 /// container[index]. Containers with a size are checked; maps and other
 /// classes keep their own behaviour.
