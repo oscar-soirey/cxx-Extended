@@ -1,92 +1,66 @@
-# CXXE Language Server
+# Language server
 
-## Objectif
+`cxxe-language-server` brings C++Extended to any editor that supports the
+[Language Server Protocol](https://microsoft.github.io/language-server-protocol/).
+It talks over its standard input and output.
 
-`cxxe-language-server` est le serveur LSP commun de C++Extended. Les extensions VS Code, Visual Studio, CLion et autres IDE n'ont donc pas à réimplémenter le parsing C++E : elles lancent toutes le même processus et communiquent avec lui via LSP/JSON-RPC sur `stdin/stdout`.
+It is built from the modules of the compiler, so its errors are exactly those of
+`cxxe`. For the errors of C++ itself, it can compile the generated code with g++
+or clang++ on save, and shows the result in the `.cppe` file.
 
-## Décision d'architecture : ne pas réécrire C++
+## Features
 
-Le serveur ne réécrit pas un second compilateur C++.
+- Errors while typing; C++ errors on save.
+- Completion: members, properties, `Type::`, argument names (`name=`),
+  decorators, `stde::` functions. Help on the parameters of a call.
+- Hover, go to definition (also in headers), references, renaming (including
+  the argument names at the calls), outline, workspace symbols, links on
+  `#include`.
+- Semantic highlighting.
+- `cxxe/generatedCpp`: the C++ generated for an open document. It is a request
+  specific to this server: `{textDocument: {uri}}` gives `{ok, text}`.
 
-Le cœur est repris directement du compilateur CXXE actuel : lexer lossless, parser, IR, résolution des décorateurs, propriétés, arguments nommés et mécanismes C++E. C'est cohérent avec le design du compilateur : il conserve les tokens source et construit un IR qui décrit à la fois la syntaxe générique et les éléments sémantiques orientés C++E.
+It is not a complete C++ analysis like clangd: it knows the declarations of the
+project files, not the whole standard library.
 
-La couche LSP exploite cet IR pour fournir les fonctionnalités IDE.
+## Building
 
-Pour une analyse sémantique C++ complète à long terme (résolution avancée des templates, overload resolution complète, instanciation, index global très riche, diagnostics de type identiques à un compilateur C++), il vaut mieux ajouter un backend optionnel basé sur `clangd` plutôt que recréer toutes ces règles dans CXXE. Le serveur actuel est volontairement indépendant de `clangd` : il reste fonctionnel seul et connaît directement la syntaxe C++E.
-
-## Fonctionnalités actuelles
-
-Le serveur implémente :
-
-- `initialize`, `shutdown`, `exit` et transport JSON-RPC LSP sur stdio ;
-- synchronisation complète des documents (`didOpen`, `didChange`, `didClose`) ;
-- diagnostics syntaxiques CXXE et quelques diagnostics structurels ;
-- diagnostics des décorateurs CXXE invalides ;
-- diagnostics des propriétés incohérentes ;
-- `documentSymbol` ;
-- `workspace/symbol` sur les documents ouverts ;
-- `hover` ;
-- `definition` ;
-- `references` textuelles dans le document courant ;
-- `completion` générale ;
-- completion spécifique aux décorateurs C++E ;
-- completion des membres C++E après `.` / `->` ;
-- completion des arguments nommés ;
-- `signatureHelp` ;
-- `semanticTokens/full`.
-
-Les constructions reconnues par le compilateur restent celles de son IR réel : namespaces, classes, structs, unions, enums, fonctions/méthodes, décorateurs, propriétés, arguments nommés, `match`, etc.
-
-## Extensions IDE
-
-Chaque extension IDE n'a qu'un rôle d'adaptateur :
-
-1. enregistrer le langage `.cppe` ;
-2. démarrer `cxxe-language-server` ;
-3. connecter le processus en LSP stdio ;
-4. fournir l'icône, la configuration et les commandes propres à l'IDE.
-
-Le parsing, les symboles, les diagnostics et les complétions restent communs.
-
-## Compilation
-
-### GCC
-
-```bash
-gcc -std=c11 -O2 -Wall -Wextra -Werror cxxe_language_server.c -o cxxe-language-server
+```sh
+cmake -S Tools/Ls -B build-ls && cmake --build build-ls
 ```
 
-### Clang
+`Tools/Ls/build.sh` (Linux, macOS) and `Tools\Ls\Build.bat` (Windows, MinGW)
+also copy the server into the VS Code extension.
 
-Le cœur historique de CXXE contient quelques variables marquées « set but unused » par Clang alors qu'elles sont déjà présentes dans le compilateur. Elles ne concernent pas la couche LSP. La compilation stricte validée est :
+## Using it in an editor
 
-```bash
-clang -std=c11 -O2 -Wall -Wextra -Werror \
-  -Wno-unused-but-set-variable \
-  cxxe_language_server.c -o cxxe-language-server
+Start `cxxe-language-server` for the files `.cppe` and `.hppe`. Settings are
+passed in `initializationOptions`:
+
+| Option | |
+|---|---|
+| `compilerPath` | path of `cxxe`; the standard headers are next to it |
+| `includePaths` | include directories |
+| `cppCompiler` | compiler of the check on save, for example `g++`; empty disables it |
+| `cppStandard` | `c++20` by default |
+| `cppCheck` | `onSave` or `off` |
+
+For Neovim 0.11 and later:
+
+```lua
+vim.filetype.add({ extension = { cppe = "cxxe", hppe = "cxxe" } })
+vim.lsp.config("cxxe", {
+  cmd = { "cxxe-language-server" },
+  filetypes = { "cxxe" },
+  root_markers = { "CMakeLists.txt", ".git" },
+  init_options = { compilerPath = vim.fn.exepath("cxxe"), cppCompiler = "g++" },
+})
+vim.lsp.enable("cxxe")
 ```
 
-## Validation effectuée
+## Code
 
-La version livrée a été testée avec :
-
-- 18 fichiers `.cppe` complexes issus du corpus CXXE ;
-- classes, méthodes, décorateurs, structures, unions, namespaces, enums, templates, propriétés, arguments nommés et `match` ;
-- diagnostics volontairement invalides : décorateur inconnu, propriété invalide, accolades non fermées ;
-- requêtes LSP : symboles, hover, définition, références, completion, completion décorateurs, completion membres, arguments nommés, signature help et semantic tokens ;
-- compilation GCC stricte ;
-- compilation Clang stricte ;
-- exécution sous AddressSanitizer + UndefinedBehaviorSanitizer avec détection des fuites.
-
-Résultats :
-
-- 18/18 documents sans diagnostic inattendu ;
-- 18/18 corpus sous ASan/UBSan sans erreur ;
-- les cas invalides produisent bien des diagnostics sans arrêter le serveur ;
-- le binaire répond correctement à `initialize`, `shutdown` et `exit`.
-
-## Limite volontaire
-
-Le serveur actuel n'essaie pas de devenir un remplaçant complet d'un moteur sémantique C++ comme `clangd`. Son but immédiat est de fournir une base LSP commune centrée sur C++Extended, en réutilisant directement le vrai frontend CXXE.
-
-L'étape logique suivante est un backend sémantique optionnel : CXXE génère une représentation C++ compilable, le serveur transmet cette représentation à `clangd`, puis un source-map CXXE permet de remapper diagnostics, définitions, hovers et références vers le `.cppe` d'origine.
+The sources are in `Tools/Ls/Src`: `Main.c` (requests), `Analysis.c` (documents
+and errors), `Symbols.c` and `Index.c` (declarations of the project),
+`Requests.c` (answers), `Protocol.c` and `Json.c`. The tests drive the server as
+an editor does: `python3 Tests/language-server/run_lsp_tests.py`.
