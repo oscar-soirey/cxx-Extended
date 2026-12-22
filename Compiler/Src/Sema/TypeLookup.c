@@ -56,6 +56,8 @@ static char *parent_scope(const char *qualified) {
     return last ? xstrndup0(qualified, (size_t)(last - qualified)) : xstrdup0("");
 }
 
+/* By nesting, or by the qualified name for a method defined out of its
+   class. */
 int64_t owner_class(const IR *ir, int64_t node) {
     int64_t p, cls;
     char *scope;
@@ -102,6 +104,8 @@ static char *class_name_of_type(const char *t) {
     return str_take(&o);
 }
 
+/* Follows aliases (using, typedef), whose chain could be infinite in invalid
+   code: `depth` stops it. */
 static int64_t find_class_depth(const IR *ir, const char *name, const char *scope, int depth) {
     const IRIndex *index = ir_index(ir);
     char *prefix, *bare = class_name_of_type(name);
@@ -157,6 +161,7 @@ int64_t find_class(const IR *ir, const char *name, const char *scope) {
     return find_class_depth(ir, name, scope ? scope : "", 0);
 }
 
+/* The bases are kept as text in node.type: "public A, private B<int>". */
 int next_base_class(const IR *ir, int64_t cls, size_t *next, int64_t *out) {
     const char *t = ir->nodes[cls].type ? ir->nodes[cls].type : "";
     size_t i = *next, start, n = strlen(t);
@@ -306,6 +311,7 @@ static int element_type(TypeRef *t) {
     return ok;
 }
 
+/* The value for a map, the element for a sequence. */
 static int subscript_type(TypeRef *t) {
     char *name;
     int ok;
@@ -465,6 +471,8 @@ static int local_declaration(const IR *ir, size_t tok, size_t body_open, const c
     return 0;
 }
 
+/* In the order of C++: local variables, parameters, members, global
+   variables. *found: the variable exists, even if its type is unknown. */
 static int variable_type(const IR *ir, size_t tok, const char *name, TypeRef *out, int depth, int *found) {
     int64_t body = enclosing_body(ir, tok), c, cls;
     size_t i;
@@ -523,6 +531,7 @@ int variable_is_visible(const IR *ir, size_t tok, const char *name) {
 /* Expressions                                                                */
 /* ------------------------------------------------------------------------- */
 
+/* Return type of a function, when all its visible overloads agree. */
 static int function_result(const IR *ir, const char *qname, TypeRef *out) {
     const IRIndex *index = ir_index(ir);
     size_t i;
@@ -622,6 +631,8 @@ static int infer_member(const IR *ir, size_t member, size_t b, size_t *pos, Type
     return 0;
 }
 
+/* Type of a primary expression, then of each suffix applied to it: `.x`,
+   `->f()`, `[i]`. Returns 0 as soon as something is unknown. */
 static int infer(const IR *ir, size_t a, size_t b, TypeRef *out, int depth) {
     const TokenVec *tv = &ir->tokens;
     size_t pos;
@@ -688,6 +699,7 @@ int expr_type(const IR *ir, size_t a, size_t b, TypeRef *out) {
     return ok;
 }
 
+/* A `->` on a pointer or smart pointer gives the class it points to. */
 int64_t receiver_class_of(const IR *ir, size_t a, size_t sep) {
     TypeRef t;
     int64_t cls = -1;
