@@ -1,0 +1,6 @@
+int f(dynamic v) {
+    match v { default: return 1;
+        int: return 2; // error: 'default' must be the last case
+    }
+    return 0;
+}

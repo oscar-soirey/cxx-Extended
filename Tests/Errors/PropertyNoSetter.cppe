@@ -1,0 +1,5 @@
+struct A { int x = 0; property x { get { return x; } } };
+int main() {
+    A a;
+    a.x = 3; // error: property 'x' has no setter
+}

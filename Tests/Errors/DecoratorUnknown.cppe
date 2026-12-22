@@ -1,0 +1,2 @@
+@nothing // error: unknown decorator 'nothing'
+void f() {}

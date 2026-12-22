@@ -1,0 +1,7 @@
+int f(int v) {
+    match v { case 1: return 1; 2 + v: return 2; default: return 3; }
+    match v {
+        v + 1: return 2; // error: expected a pattern
+        default: return 3;
+    }
+}

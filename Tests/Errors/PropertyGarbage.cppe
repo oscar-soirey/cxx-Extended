@@ -1,0 +1,5 @@
+struct A { int x;
+    property x { get { return x; }
+        put { } // error: expected a get or set block
+    }
+};

@@ -1,0 +1,1 @@
+struct A { int x[3]; property x { get { return x; } } }; // error: cannot wrap an array

@@ -1,0 +1,2 @@
+void @tag() -> func(...) { func(...); }
+@tag void f(); // error: can only be applied to a function or method with a body

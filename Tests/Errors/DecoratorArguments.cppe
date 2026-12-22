@@ -1,0 +1,3 @@
+void @tag(int a, int b) -> func(...) { func(...); }
+@tag(1) // error: expects 2 argument(s), got 1
+void f() {}

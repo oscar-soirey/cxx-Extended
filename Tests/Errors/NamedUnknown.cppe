@@ -1,0 +1,4 @@
+int f(int a, int b = 2);
+int main() {
+    return f(a=1, c=2); // error: 'f' has no parameter named 'c'
+}

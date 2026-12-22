@@ -1,0 +1,4 @@
+#include <string>
+std::string f() {
+    return $"a {}"; // error: empty expression in an interpolated string
+}

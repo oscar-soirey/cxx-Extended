@@ -1,0 +1,4 @@
+class A { public:
+    int health = 0;
+    property Health { get { return health; } } // error: must have a variable with the exact same name
+};

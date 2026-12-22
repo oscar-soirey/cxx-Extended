@@ -1,0 +1,5 @@
+void f() {
+    for (;;) {
+        defer { break; } // error: 'break' cannot leave a defer block
+    }
+}

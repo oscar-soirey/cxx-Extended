@@ -1,0 +1,3 @@
+int main() {
+    @register int x; // error: decorators cannot be used inside
+}

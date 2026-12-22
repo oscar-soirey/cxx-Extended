@@ -1,0 +1,3 @@
+int f(int a);
+int f(int a, int b);
+int main() { return f(z=2); } // error: no overload of 'f' accepts these arguments

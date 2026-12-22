@@ -1,0 +1,3 @@
+void f(dynamic v) {
+    match v { } // error: match must contain at least one case
+}

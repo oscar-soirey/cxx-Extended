@@ -1,0 +1,2 @@
+@register
+int f(); // error: @register can only be applied to a class, struct, union, or enum

@@ -1,0 +1,1 @@
+struct A { int x; property x { } }; // error: must contain at least a get or set block

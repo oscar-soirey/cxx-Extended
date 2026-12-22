@@ -1,0 +1,2 @@
+struct Style { int size; int color; };
+int main() { Style s{color=2}; } // error: missing argument for field 'size' of 'Style'

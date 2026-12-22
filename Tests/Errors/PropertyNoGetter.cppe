@@ -1,0 +1,5 @@
+struct A { property int x { set { } } };
+int main() {
+    A a;
+    return a.x; // error: property 'x' has no getter
+}

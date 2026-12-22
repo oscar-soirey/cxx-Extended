@@ -1,0 +1,1 @@
+@since void f(); // error: @since expects a version

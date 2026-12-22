@@ -1,0 +1,4 @@
+int f() {
+    defer { return 1; } // error: 'return' cannot leave a defer block
+    return 0;
+}

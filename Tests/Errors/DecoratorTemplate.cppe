@@ -1,0 +1,2 @@
+template <class T> void @typed() -> func(...) { func(...); }
+@typed void f() {} // error: expects 1 template argument(s), got 0

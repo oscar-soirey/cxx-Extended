@@ -1,0 +1,2 @@
+@register // error: cannot be applied to this declaration
+namespace n { }
