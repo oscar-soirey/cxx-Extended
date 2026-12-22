@@ -3,38 +3,158 @@
   "scopeName": "cxxe.injection",
   "injectionSelector": "L:source.cxxe -comment -string",
   "patterns": [
-    { "include": "#decorator-declaration" },
-    { "include": "#decorator" },
-    { "include": "#property" },
-    { "include": "#accessor" },
-    { "include": "#match" },
-    { "include": "#dynamic" }
+    {
+      "include": "#interpolated-string"
+    },
+    {
+      "include": "#decorator-declaration"
+    },
+    {
+      "include": "#decorator"
+    },
+    {
+      "include": "#property"
+    },
+    {
+      "include": "#accessor"
+    },
+    {
+      "include": "#match"
+    },
+    {
+      "include": "#match-arm"
+    },
+    {
+      "include": "#defer"
+    },
+    {
+      "include": "#operators"
+    },
+    {
+      "include": "#dynamic"
+    }
   ],
   "repository": {
+    "interpolated-string": {
+      "comment": "$\"text {expression:format}\"",
+      "name": "string.quoted.double.interpolated.cxxe",
+      "begin": "\\$\"",
+      "end": "\"",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.definition.string.begin.cxxe"
+        }
+      },
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.definition.string.end.cxxe"
+        }
+      },
+      "patterns": [
+        {
+          "match": "\\\\(?:u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8}|x[0-9A-Fa-f]+|[0-7]{1,3}|.)|\\{\\{|\\}\\}",
+          "name": "constant.character.escape.cxxe"
+        },
+        {
+          "name": "meta.interpolation.cxxe",
+          "contentName": "meta.embedded.expression.cxxe",
+          "begin": "\\{",
+          "end": "((?<!:):(?!:)[^{}\":]*)?(\\})",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.section.interpolation.begin.cxxe"
+            }
+          },
+          "endCaptures": {
+            "1": {
+              "name": "constant.other.format.cxxe"
+            },
+            "2": {
+              "name": "punctuation.section.interpolation.end.cxxe"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#operators"
+            },
+            {
+              "include": "#interpolated-string"
+            },
+            {
+              "include": "#interpolation-braces"
+            },
+            {
+              "include": "source.cpp"
+            }
+          ]
+        }
+      ]
+    },
+    "interpolation-braces": {
+      "begin": "[({]",
+      "end": "[)}]",
+      "patterns": [
+        {
+          "include": "#operators"
+        },
+        {
+          "include": "#interpolation-braces"
+        },
+        {
+          "include": "#interpolated-string"
+        },
+        {
+          "include": "source.cpp"
+        }
+      ]
+    },
     "decorator-declaration": {
       "comment": "void @name(params) -> func(int a) { ... }",
       "match": "(@)([A-Za-z_]\\w*)\\s*(\\([^()]*\\))?\\s*(->)\\s*(func)\\b",
       "captures": {
-        "1": { "name": "punctuation.definition.decorator.cxxe" },
-        "2": { "name": "entity.name.function.decorator.cxxe" },
-        "4": { "name": "keyword.operator.arrow.cxxe" },
-        "5": { "name": "variable.language.func.cxxe" }
+        "1": {
+          "name": "punctuation.definition.decorator.cxxe"
+        },
+        "2": {
+          "name": "entity.name.function.decorator.cxxe"
+        },
+        "4": {
+          "name": "keyword.operator.arrow.cxxe"
+        },
+        "5": {
+          "name": "variable.language.func.cxxe"
+        }
       }
     },
     "decorator": {
       "comment": "@register, @exposed, @ns::custom<T>(args)",
       "match": "(@)((?:[A-Za-z_]\\w*::)*[A-Za-z_]\\w*)",
       "captures": {
-        "1": { "name": "punctuation.definition.decorator.cxxe" },
-        "2": { "name": "entity.name.function.decorator.cxxe" }
+        "1": {
+          "name": "punctuation.definition.decorator.cxxe"
+        },
+        "2": {
+          "name": "entity.name.function.decorator.cxxe"
+        }
       }
     },
     "property": {
-      "comment": "property name { get { ... } set { ... } }",
-      "match": "\\b(property)\\s+([A-Za-z_]\\w*)(?=\\s*(?:\\{|$))",
+      "comment": "property name { ... } or property Type name { ... }",
+      "match": "\\b(property)\\s+(?:([A-Za-z_][\\w:<>,*& ]*?)[\\s*&]+)?([A-Za-z_]\\w*)(?=\\s*(?:\\{|$))",
       "captures": {
-        "1": { "name": "storage.type.property.cxxe" },
-        "2": { "name": "variable.other.property.cxxe" }
+        "1": {
+          "name": "storage.type.property.cxxe"
+        },
+        "2": {
+          "patterns": [
+            {
+              "include": "source.cpp"
+            }
+          ]
+        },
+        "3": {
+          "name": "variable.other.property.cxxe"
+        }
       }
     },
     "accessor": {
@@ -42,9 +162,55 @@
       "name": "storage.modifier.accessor.cxxe"
     },
     "match": {
-      "comment": "match value { int: ...; default: ...; }",
-      "match": "\\b(match)\\b(?=\\s+[^;{}()]+\\{)",
+      "comment": "match value { ... }, match expression as name { ... }",
+      "match": "\\b(match)\\b(?=\\s+[^;{}=]+\\{|\\s+[^;{}=]+$)",
       "name": "keyword.control.match.cxxe"
+    },
+    "match-arm": {
+      "patterns": [
+        {
+          "comment": "pattern => value",
+          "match": "=>",
+          "name": "keyword.operator.arrow.cxxe"
+        },
+        {
+          "comment": "_: or _ =>",
+          "match": "\\b_(?=\\s*(?::(?!:)|=>))",
+          "name": "keyword.control.default.cxxe"
+        },
+        {
+          "match": "\\b(as)\\s+([A-Za-z_]\\w*)(?=\\s*\\{)",
+          "captures": {
+            "1": {
+              "name": "keyword.control.as.cxxe"
+            },
+            "2": {
+              "name": "variable.other.cxxe"
+            }
+          }
+        }
+      ]
+    },
+    "defer": {
+      "comment": "defer { ... } or defer statement;",
+      "match": "(?<=^|[;{}:)]|else|do)(\\s*)\\b(defer)\\b(?=\\s*(?:\\{|$)|\\s+(?:[A-Za-z_*:]|\\+\\+|--))",
+      "captures": {
+        "2": {
+          "name": "keyword.control.defer.cxxe"
+        }
+      }
+    },
+    "operators": {
+      "patterns": [
+        {
+          "match": "\\?->",
+          "name": "keyword.operator.null-safe.cxxe"
+        },
+        {
+          "match": "\\?\\?(?![=/'()!<>-])",
+          "name": "keyword.operator.coalesce.cxxe"
+        }
+      ]
     },
     "dynamic": {
       "match": "\\bdynamic\\b",
