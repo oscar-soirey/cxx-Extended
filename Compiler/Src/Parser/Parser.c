@@ -64,6 +64,7 @@ static size_t parse_template(Parser *p, size_t a, size_t b, int64_t parent, Clas
     }
 }
 
+/* Also `namespace a::b { }`, which opens two scopes, and `namespace a = b;`. */
 static size_t parse_namespace(Parser *p, size_t a, size_t b, int64_t parent) {
     size_t i = a + 1, brace, close, pushed = 0;
     int64_t n;
@@ -92,6 +93,7 @@ static size_t parse_namespace(Parser *p, size_t a, size_t b, int64_t parent) {
     return close;
 }
 
+/* using, typedef, concept: declarations that end with a `;`. */
 static size_t parse_named_statement(Parser *p, NodeKind kind, size_t a, size_t b, int64_t parent) {
     size_t e = find_stmt_end(p, a, b + 1);
     int64_t n = add_range_node(p, kind, a, e, parent);
