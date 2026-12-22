@@ -35,6 +35,8 @@ static Lookup lookup_member(const IR *ir, int64_t cls, const char *name, int64_t
     return result;
 }
 
+/* Is s the name of a property of any class? A cheap test before looking for
+   the type of the object. */
 static int is_property_name(char *const *names, size_t n, const char *s) {
     size_t i;
     for (i = 0; i < n; ++i) if (!strcmp(names[i], s)) return 1;
@@ -47,6 +49,9 @@ static int is_own_storage(const IR *ir, int64_t body, size_t sep, const char *na
     return tok_is(&ir->tokens, sep - 1, "this") && !strcmp(ir->nodes[ir->nodes[body].parent].name, name);
 }
 
+/* `sep` is the `.` or `->` of a member access whose name is that of some
+   property. Decides from the type of the object: a property, another member,
+   or unknown, and then the C++ compiler chooses. */
 static void add_access(IR *ir, size_t sep, char *const *names, size_t name_n) {
     const TokenVec *tv = &ir->tokens;
     size_t name = sep + 1, first, last, op = TOK_NONE;
@@ -101,6 +106,8 @@ static void add_access(IR *ir, size_t sep, char *const *names, size_t name_n) {
     }
 }
 
+/* Collects the names of all the properties, then examines each `.name` and
+   `->name`. */
 void resolve_properties(IR *ir) {
     char **names = NULL;
     size_t name_n = 0, i;
