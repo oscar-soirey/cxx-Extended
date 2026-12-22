@@ -14,9 +14,10 @@
 
 /* The body becomes a lambda run by a destructor: it cannot leave the function
    or an enclosing loop. */
-static void check_deferred_jumps(const IR *ir, size_t a, size_t b) {
+void check_jumps(const IR *ir, size_t a, size_t b, const char *place) {
     const TokenVec *tv = &ir->tokens;
     size_t i, loop_end = 0;
+    int continues = !strcmp(place, "a parallel for"); /* `continue` goes to its next turn */
     for (i = a; i <= b; ++i) {
         if (tok_is(tv, i, "for") || tok_is(tv, i, "while") || tok_is(tv, i, "do") || tok_is(tv, i, "switch")) {
             size_t j = i + 1;
@@ -28,15 +29,15 @@ static void check_deferred_jumps(const IR *ir, size_t a, size_t b) {
             size_t open = tok_is(tv, i - 1, ")") ? tok_match(tv, i - 1) : i;
             if (open != TOK_NONE && open > 0 && (tok_is(tv, open - 1, "]") || tok_is(tv, i - 1, "]"))) i = tok_match(tv, i);
         } else if (tok_is(tv, i, "return") || tok_is(tv, i, "goto") || tok_is(tv, i, "co_return") ||
-                   ((tok_is(tv, i, "break") || tok_is(tv, i, "continue")) && i > loop_end))
-            ir_die_at(ir, i, "'%s' cannot leave a defer block", tok_text(tv, i));
+                   ((tok_is(tv, i, "break") || (tok_is(tv, i, "continue") && !continues)) && i > loop_end))
+            ir_die_at(ir, i, "'%s' cannot leave %s", tok_text(tv, i), place);
     }
 }
 
 void emit_defer(Emit *e, const IRNode *node) {
     size_t a = (size_t)node->tok_a, b = (size_t)node->tok_b;
     int block = tok_is(&e->ir->tokens, a, "{");
-    check_deferred_jumps(e->ir, a, b);
+    check_jumps(e->ir, a, b, "a defer block");
     e->needs_runtime = 1;
     putf(e, "auto cxxe_defer%u = stde::detail::on_scope_exit([&]() ", ++e->unique);
     if (!block) put(e, "{ ");
