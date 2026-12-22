@@ -34,6 +34,9 @@ int64_t find_class(const IR *ir, const char *name, const char *scope);
    is -1 for a base whose definition is not visible. */
 int next_base_class(const IR *ir, int64_t cls, size_t *next, int64_t *out);
 
+/* Token after the type written at s (`const std::vector<int>&`), or TOK_NONE
+   when there is no type there. Never looks past `limit`. */
+size_t type_end(const TokenVec *tv, size_t s, size_t limit);
 /* Type of the expression a..b. Returns 0 when it cannot be determined. */
 int expr_type(const IR *ir, size_t a, size_t b, TypeRef *out);
 /* Class of the object in `object.member` / `pointer->member`. */

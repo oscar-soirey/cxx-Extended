@@ -320,8 +320,7 @@ static int subscript_type(TypeRef *t) {
 /* Local declarations                                                         */
 /* ------------------------------------------------------------------------- */
 
-/* Parses `type` at s; returns the token after it, or TOK_NONE. */
-static size_t skip_type(const TokenVec *tv, size_t s, size_t limit) {
+size_t type_end(const TokenVec *tv, size_t s, size_t limit) {
     static const char *const cv[] = { "const", "volatile", "static", "constexpr", "thread_local", "mutable", "inline", "extern",
         "typename", "struct", "class", "union", "enum", "register", "constinit", NULL };
     static const char *const builtin[] = { "int", "char", "bool", "float", "double", "long", "short", "unsigned", "signed",
@@ -356,7 +355,7 @@ static size_t skip_type(const TokenVec *tv, size_t s, size_t limit) {
    search (the use position). */
 static int declaration_at(const IR *ir, size_t s, size_t end, const char *name, TypeRef *out, int depth, int *found) {
     const TokenVec *tv = &ir->tokens;
-    size_t after = skip_type(tv, s, end), i, type_end = after;
+    size_t after = type_end(tv, s, end), i, decl_end = after;
     int64_t body;
     char *scope;
     int ok = 0;
@@ -390,7 +389,7 @@ static int declaration_at(const IR *ir, size_t s, size_t end, const char *name, 
     body = enclosing_body(ir, s);
     scope = xstrdup0(body >= 0 && ir->nodes[body].qualified ? ir->nodes[body].qualified : "");
     {
-        size_t from = (size_t)tv->v[s].byte_start, to = (size_t)tv->v[type_end - 1].byte_end;
+        size_t from = (size_t)tv->v[s].byte_start, to = (size_t)tv->v[decl_end - 1].byte_end;
         type_ref_set(out, (const char *)ir->source + from, to - from, scope);
     }
     if (is_deduced(out->text.data)) {
@@ -637,7 +636,7 @@ static int infer(const IR *ir, size_t a, size_t b, TypeRef *out, int depth) {
         return 1;
     }
     if (tok_is(tv, a, "new")) {
-        size_t after = skip_type(tv, a + 1, b + 1);
+        size_t after = type_end(tv, a + 1, b + 1);
         char *t;
         if (after == TOK_NONE) return 0;
         t = source_text(ir, a + 1, after - 1);
