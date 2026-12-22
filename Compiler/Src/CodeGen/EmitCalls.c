@@ -12,7 +12,21 @@
 
 static void emit_argument(Emit *e, const IRNode *arg) {
     /* name = value: the value starts after the two first tokens */
-    emit_range(e, (size_t)arg->first_tok + (arg->kind == N_NAMED_ARG ? 2 : 0), (size_t)arg->last_tok);
+    size_t first = (size_t)arg->first_tok + (arg->kind == N_NAMED_ARG ? 2 : 0), last = (size_t)arg->last_tok;
+    if (e->detached) { /* the value is computed outside of the call */
+        Str *values = e->detached;
+        char *text;
+        e->detached = NULL; /* calls inside the value are ordinary */
+        text = range_text(e, first, last);
+        e->detached = values;
+        str_put(values, ", ");
+        str_put(values, text);
+        free(text);
+        putf(e, "std::forward<decltype(cxxe_a%u)>(cxxe_a%u)", e->detached_n, e->detached_n);
+        e->detached_n++;
+        return;
+    }
+    emit_range(e, first, last);
 }
 
 /* The call as written, translating only what is inside its arguments. */
