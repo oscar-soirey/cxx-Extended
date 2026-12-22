@@ -51,6 +51,7 @@ int64_t find_custom_decorator(const IR *ir, const IRNode *use) {
     }
 }
 
+/* Is the node public, and every class around it? */
 static int all_public(const IR *ir, int64_t node) {
     for (; node >= 0 && ir->nodes[node].parent >= 0; node = ir->nodes[node].parent)
         if (is_class_kind(ir->nodes[ir->nodes[node].parent].kind) && (ir->nodes[node].flags & NF_ACCESS_MASK) != NF_ACCESS_PUBLIC) return 0;
@@ -68,6 +69,8 @@ static int is_code(NodeKind k) {
            k == N_PROPERTY_GET || k == N_PROPERTY_SET;
 }
 
+/* @register: a complete, named, public type, outside of functions and
+   templates. */
 static void check_register(const IR *ir, const IRNode *d, int64_t target) {
     const IRNode *t = &ir->nodes[target];
     if (!is_class_kind(t->kind) && t->kind != N_ENUM)
@@ -79,6 +82,7 @@ static void check_register(const IR *ir, const IRNode *d, int64_t target) {
     if (!all_public(ir, target)) ir_die_at(ir, d->first_tok, "@register requires '%s' to be public in its enclosing class", t->name);
 }
 
+/* @exposed: a public member. */
 static void check_exposed(const IR *ir, const IRNode *t) {
     if (t->kind != N_FIELD_DECL && t->kind != N_METHOD && t->kind != N_OPERATOR_FUNCTION && t->kind != N_PROPERTY)
         ir_die_at(ir, t->first_tok, "@exposed can only be applied to a public member variable, property or method");
@@ -112,6 +116,7 @@ int decorator_argument(const IR *ir, const IRNode *use, const IRNode *param, siz
     return 0;
 }
 
+/* Number and names of the arguments given to a custom decorator. */
 static void check_arguments(const IR *ir, const IRNode *d, const IRNode *cd) {
     const TokenVec *tv = &ir->tokens;
     size_t params = count_children(ir, cd, N_PARAM_DECL), args = 0, k, a, b, s, e;
@@ -140,6 +145,8 @@ static void check_arguments(const IR *ir, const IRNode *d, const IRNode *cd) {
     if (args > params || k < params) ir_die_at(ir, d->first_tok, "decorator '%s' expects %zu argument(s), got %zu", d->name, params, args);
 }
 
+/* @deprecated, @since, @experimental: their argument and what they are
+   written on. */
 static void check_lifecycle(const IR *ir, const IRNode *d, const IRNode *t) {
     size_t a, b, i;
     int since = str_eq(d->name, "since");
@@ -174,6 +181,8 @@ static int same_type(const char *a, const char *b) {
     }
 }
 
+/* A custom decorator needs a function with a body, whose signature fits its
+   `func(...)`. */
 static void check_custom(const IR *ir, const IRNode *d, const IRNode *cd, const IRNode *fn) {
     const char *name = d->name;
     int64_t tpl = nth_child(ir, d, N_DECORATOR_TEMPLATE, 0), decl_tpl = nth_child(ir, cd, N_TEMPLATE, 0), target;
@@ -204,6 +213,7 @@ static void check_custom(const IR *ir, const IRNode *d, const IRNode *cd, const 
     }
 }
 
+/* d->aux is the declaration the decorator is written on. */
 void resolve_decorators(IR *ir) {
     size_t i;
     for (i = 0; i < ir->node_count; ++i) {
