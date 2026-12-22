@@ -551,26 +551,16 @@ async function runFile() {
   const exe = path.join(out, process.platform === 'win32' ? 'program.exe' : 'program');
   const inc = includeFlags(folder?.uri.fsPath || dir);
   const win = process.platform === 'win32';
-  const fail = win ? ' || exit /b 1' : ' || exit 1';
-  const lines = win ? ['@echo off', 'setlocal'] : ['#!/bin/sh'];
-  lines.push(`${quote(cxxe)} -I${quote(dir)} ${inc} roundtrip ${quote(file)} ${quote(path.join(out, 'main.cpp'))}${fail}`);
-  /* CXXE headers next to the file are translated too (#include "x.hppe" -> x.hpp). */
-  for (const name of fs.readdirSync(dir).filter(n => /\.hppe$/i.test(n))) {
-    lines.push(`${quote(cxxe)} -I${quote(dir)} ${inc} roundtrip ${quote(path.join(dir, name))} ${quote(path.join(out, name.slice(0, -1)))}${fail}`);
-  }
   /* Sibling .cppe files without a main() are part of the same program. */
-  const units = [quote(path.join(out, 'main.cpp'))];
+  const units = [file];
   for (const name of fs.readdirSync(dir).filter(n => /\.cppe$/i.test(n) && path.join(dir, n) !== file)) {
     let source = '';
     try { source = fs.readFileSync(path.join(dir, name), 'utf8'); } catch (_) { continue; }
-    if (/\bmain\s*\(/.test(source)) continue;
-    const generated = path.join(out, `${name.slice(0, -1)}`);
-    lines.push(`${quote(cxxe)} -I${quote(dir)} ${inc} roundtrip ${quote(path.join(dir, name))} ${quote(generated)}${fail}`);
-    units.push(quote(generated));
+    if (!/\bmain\s*\(/.test(source)) units.push(path.join(dir, name));
   }
-  lines.push(`${quote(cxxe)} runtime export ${quote(path.join(out, 'runtime'))}${win ? ' >nul' : ' >/dev/null'}${fail}`);
-  lines.push(`${quote(cxx)} -std=${std} -I${quote(out)} -I${quote(path.join(out, 'runtime'))} -I${quote(dir)} ${inc} ` +
-    `${units.join(' ')} ${quote(path.join(out, 'runtime', 'cxxe_runtime.cpp'))} -o ${quote(exe)}${fail}`);
+  /* cxxe build translates the sources and their .hppe headers, then runs $CXX. */
+  const lines = win ? ['@echo off', 'setlocal', `set "CXX=${cxx}"`] : ['#!/bin/sh', `CXX=${quote(cxx)}; export CXX`];
+  lines.push(`${quote(cxxe)} -std=${std} -I${quote(dir)} ${inc} build ${units.map(quote).join(' ')} -o ${quote(exe)}${win ? ' || exit /b 1' : ' || exit 1'}`);
   if (win) {
     lines.push('echo.', `${quote(exe)}`, 'set CODE=%ERRORLEVEL%', 'echo.', 'echo [exit code %CODE%]');
   } else {
