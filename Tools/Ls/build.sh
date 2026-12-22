@@ -20,5 +20,6 @@ EXT="$ROOT/../Extensions/Vscode/Source/server"
 if [ -n "$PLATFORM" ] && [ -d "$EXT" ]; then
     mkdir -p "$EXT/$PLATFORM"
     cp "$OUT" "$EXT/$PLATFORM/cxxe-language-server"
+    chmod +x "$EXT/$PLATFORM/cxxe-language-server"
     echo "Copied to $EXT/$PLATFORM/cxxe-language-server"
 fi
