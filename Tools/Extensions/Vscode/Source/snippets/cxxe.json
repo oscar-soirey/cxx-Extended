@@ -43,22 +43,57 @@
       "};"
     ]
   },
-  "Registered enum": {
-    "prefix": "regenum",
-    "description": "Introspectable enum (stde::enum_to_string / string_to_enum)",
-    "body": [
-      "@register",
-      "enum class ${1:Name} { ${2:First}, ${3:Second} };"
-    ]
-  },
   "Match": {
     "prefix": "match",
-    "description": "Type-based dispatch on a dynamic value",
+    "description": "Choose according to a type or a value",
     "body": [
       "match ${1:value} {",
       "\t${2:int}: ${3:statement};",
+      "\tcase ${4:1}: ${5:statement};",
       "\tdefault: ${0:statement};",
       "}"
+    ]
+  },
+  "Computed property": {
+    "prefix": "propcomputed",
+    "description": "Property without a variable",
+    "body": [
+      "property ${1:int} ${2:name} { get { return ${0:value}; } }"
+    ]
+  },
+  "Defer": {
+    "prefix": "defer",
+    "description": "Run code when the scope ends",
+    "body": [
+      "defer { $0 }"
+    ]
+  },
+  "Match expression": {
+    "prefix": "matchx",
+    "description": "match giving a value",
+    "body": [
+      "match ${1:value} {",
+      "\t${2:case 1} => ${3:value};",
+      "\tdefault => ${0:value};",
+      "}"
+    ]
+  },
+  "Interpolated string": {
+    "prefix": "str",
+    "description": "$\"text {expression}\"",
+    "body": [
+      "\\$\"$1{${2:value}}$0\""
+    ]
+  },
+  "Serializable class": {
+    "prefix": "serializable",
+    "description": "Class convertible to and from JSON (#include <json>)",
+    "body": [
+      "@serializable",
+      "struct ${1:Name} {",
+      "\t${2:int} ${3:value} = ${4:0};",
+      "\t$0",
+      "};"
     ]
   }
 }
