@@ -1,40 +1,44 @@
 # CXXE.cmake
 #
-# CMake integration of cxxe, the C++Extended to C++ translator:
-#   .cppe -> cxxe -> generated .cpp -> normal C++ compiler
+# CMake integration of cxxe, the C++Extended to C++ translator.
 #
-# Public functions:
+# In an existing project, one line makes a target accept .cppe, .hppe and .he
+# files next to its C++ ones:
+#
+#   add_executable(app src/main.cppe src/util.cpp)
+#   cxxe_enable(app)
+#
+# Shortcuts that create the target too:
+#
 #   cxxe_add_executable(target [WIN32] [MACOSX_BUNDLE] [EXCLUDE_FROM_ALL]
-#                       [OUTPUT_DIRECTORY dir] [INCLUDE_DIRS ...] [DEPENDS ...]
-#                       sources...)
-#   cxxe_add_library(target [STATIC|SHARED|MODULE] [EXCLUDE_FROM_ALL]
-#                    [OUTPUT_DIRECTORY dir] [INCLUDE_DIRS ...] [DEPENDS ...]
-#                    sources...)
-#   cxxe_transform_sources(OUT_VAR SOURCES ... [OUTPUT_DIRECTORY dir]
-#                          [INCLUDE_DIRS ...] [DEPENDS ...])
-#   cxxe_enable_runtime(target)   for a target built from transformed sources
+#                       [INCLUDE_DIRS ...] sources...)
+#   cxxe_add_library(target [STATIC|SHARED|MODULE|OBJECT] [EXCLUDE_FROM_ALL]
+#                    [INCLUDE_DIRS ...] sources...)
+#
+# The translation happens during the build, when a file or a header it includes
+# has changed. It is set up at the end of the directory, so sources and include
+# directories can still be added after cxxe_enable.
+#
+# x.cppe gives x.cpp, x.hppe gives x.hpp and x.he gives x.h, written under
+# cxxe-generated/<target> in the build directory. The headers translated are
+# those of the target's sources, next to them, and in its include directories.
+# They are included by their C++Extended name or by their C++ one: files that
+# include "x.hpp" need no change when it becomes x.hppe. Targets that link to a
+# library find its generated headers.
 #
 # The compiler is, in this order:
 #   - the `cxxe` target, when Compiler/ is part of the build (add_subdirectory
 #     or FetchContent);
 #   - CXXE_EXECUTABLE, a path to cxxe;
 #   - cxxe found next to this module's parent directory, or on PATH.
-#
-# CXXE headers (.hppe) may use every CXXE feature. Each .hppe listed in
-# SOURCES, found in INCLUDE_DIRS or next to a .cppe source is translated to a
-# .hpp in the generated tree (same relative layout), and `#include "x.hppe"`
-# is emitted as `#include "x.hpp"`. The generated include directories are added
-# to the target before the original ones.
-#
-# CXXE_INCLUDE_HEADERS_AS_DEPENDENCIES (default ON): headers found in
-# INCLUDE_DIRS are dependencies of the translations.
 
 include_guard(GLOBAL)
 
-set(_CXXE_MODULE_DIR "${CMAKE_CURRENT_LIST_DIR}")
+if(CMAKE_VERSION VERSION_LESS 3.21)
+    message(FATAL_ERROR "CXXE.cmake needs CMake 3.21 or later")
+endif()
 
-option(CXXE_INCLUDE_HEADERS_AS_DEPENDENCIES
-       "Retranslate CXXE sources when a header of their include directories changes" ON)
+set(_CXXE_MODULE_DIR "${CMAKE_CURRENT_LIST_DIR}")
 
 # Sets CXXE_COMMAND (what custom commands run) and CXXE_STDE_DIR (standard
 # headers) in the caller's scope.
@@ -72,7 +76,7 @@ endfunction()
 # only visible to the targets of its own directory.
 function(_cxxe_prepare_runtime out_dir)
     _cxxe_find()
-    set(_dir "${CMAKE_CURRENT_BINARY_DIR}/cxxe/runtime")
+    set(_dir "${CMAKE_CURRENT_BINARY_DIR}/cxxe-generated/runtime")
     get_property(_prepared DIRECTORY PROPERTY CXXE_RUNTIME_PREPARED)
     if(NOT _prepared)
         add_custom_command(
@@ -87,6 +91,7 @@ function(_cxxe_prepare_runtime out_dir)
     set(${out_dir} "${_dir}" PARENT_SCOPE)
 endfunction()
 
+# Adds the runtime to a target. Done by cxxe_enable.
 function(cxxe_enable_runtime target)
     if(NOT TARGET "${target}")
         message(FATAL_ERROR "cxxe_enable_runtime: target does not exist: ${target}")
@@ -108,254 +113,229 @@ function(cxxe_enable_runtime target)
     endif()
 endfunction()
 
-function(_cxxe_collect_header_dependencies out_var include_dirs)
-    set(_deps)
-    if(CXXE_INCLUDE_HEADERS_AS_DEPENDENCIES)
-        foreach(_inc IN LISTS include_dirs)
-            if(IS_DIRECTORY "${_inc}")
-                file(GLOB_RECURSE _headers CONFIGURE_DEPENDS
-                    "${_inc}/*.he"
-                    "${_inc}/*.h"
-                    "${_inc}/*.hh"
-                    "${_inc}/*.hpp"
-                    "${_inc}/*.hxx"
-                    "${_inc}/*.hppe")
-                list(APPEND _deps ${_headers})
-            endif()
-        endforeach()
+# Place of a file in the generated tree. The layout of the sources is kept, so
+# that relative includes work.
+function(_cxxe_generated_path out_var root path)
+    cmake_path(IS_PREFIX CMAKE_CURRENT_SOURCE_DIR "${path}" NORMALIZE _is_local)
+    cmake_path(IS_PREFIX CMAKE_SOURCE_DIR "${path}" NORMALIZE _is_project)
+    if(_is_local)
+        cmake_path(RELATIVE_PATH path BASE_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" OUTPUT_VARIABLE _relative)
+    elseif(_is_project)
+        cmake_path(RELATIVE_PATH path BASE_DIRECTORY "${CMAKE_SOURCE_DIR}" OUTPUT_VARIABLE _relative)
+        set(_relative "_project/${_relative}")
+    else()
+        string(REPLACE ":" "" _relative "_outside/${path}")
     endif()
-    list(REMOVE_DUPLICATES _deps)
-    set(${out_var} "${_deps}" PARENT_SCOPE)
+    set(_result "${root}/${_relative}")
+    cmake_path(NORMAL_PATH _result)
+    set(${out_var} "${_result}" PARENT_SCOPE)
 endfunction()
 
-function(cxxe_transform_sources OUT_VAR)
-    if(OUT_VAR STREQUAL "")
-        message(FATAL_ERROR "cxxe_transform_sources: missing output variable")
-    endif()
+# Include directories of a property that exist now, without the ones that
+# depend on the configuration.
+function(_cxxe_plain_directories out_var)
+    set(_result)
+    foreach(_dir IN LISTS ARGN)
+        string(REGEX REPLACE "^\\$<BUILD_INTERFACE:(.*)>$" "\\1" _dir "${_dir}")
+        if(NOT _dir MATCHES "\\$<" AND NOT _dir MATCHES "/cxxe-generated/" AND IS_DIRECTORY "${_dir}")
+            cmake_path(SET _dir NORMALIZE "${_dir}")
+            list(APPEND _result "${_dir}")
+        endif()
+    endforeach()
+    list(REMOVE_DUPLICATES _result)
+    set(${out_var} "${_result}" PARENT_SCOPE)
+endfunction()
 
-    set(options)
-    set(oneValueArgs OUTPUT_DIRECTORY)
-    set(multiValueArgs SOURCES INCLUDE_DIRS DEPENDS)
-    cmake_parse_arguments(PARSE_ARGV 1 ARG
-        "${options}" "${oneValueArgs}" "${multiValueArgs}")
+# Directories searched for `#include "x"` only. Unlike -I, a file called
+# string.h there does not hide <string.h>. Visual C++ has no such option.
+function(_cxxe_quote_directories target scope)
+    foreach(_dir IN LISTS ARGN)
+        if(MSVC)
+            target_include_directories("${target}" ${scope} "$<BUILD_INTERFACE:${_dir}>")
+        else()
+            target_compile_options("${target}" ${scope} "$<BUILD_INTERFACE:$<$<COMPILE_LANGUAGE:CXX>:-iquote${_dir}>>")
+        endif()
+    endforeach()
+endfunction()
 
-    if(ARG_UNPARSED_ARGUMENTS)
-        message(FATAL_ERROR
-            "cxxe_transform_sources: unexpected arguments: ${ARG_UNPARSED_ARGUMENTS}")
-    endif()
-    if(NOT ARG_SOURCES)
-        message(FATAL_ERROR "cxxe_transform_sources: SOURCES is required")
-    endif()
-
+# Runs at the end of the directory that called cxxe_enable.
+function(_cxxe_process target)
     _cxxe_find()
-
-    if(ARG_OUTPUT_DIRECTORY)
-        set(_output_dir "${ARG_OUTPUT_DIRECTORY}")
-    else()
-        set(_output_dir "${CMAKE_CURRENT_BINARY_DIR}/cxxe")
-    endif()
-    get_filename_component(_output_dir "${_output_dir}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_BINARY_DIR}")
-    file(MAKE_DIRECTORY "${_output_dir}")
-
-    set(_include_args)
-    set(_absolute_include_dirs)
-
-    foreach(_inc IN LISTS ARG_INCLUDE_DIRS)
-        get_filename_component(_inc "${_inc}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
-        list(APPEND _include_args -I "${_inc}")
-        list(APPEND _absolute_include_dirs "${_inc}")
-    endforeach()
-
-    list(APPEND _include_args -I "${CXXE_STDE_DIR}")
-
-    list(REMOVE_DUPLICATES _absolute_include_dirs)
-
-    _cxxe_collect_header_dependencies(_header_deps "${_absolute_include_dirs}")
-
-    # CXXE headers: explicit ones, those of the include directories and those
-    # sitting next to .cppe sources.
-    set(_all_sources)
-    set(_hppe_dirs ${_absolute_include_dirs})
-    foreach(_source IN LISTS ARG_SOURCES)
-        get_filename_component(_abs_source "${_source}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
-        list(APPEND _all_sources "${_abs_source}")
-        get_filename_component(_ext "${_abs_source}" LAST_EXT)
-        if(_ext STREQUAL ".cppe")
-            get_filename_component(_src_dir "${_abs_source}" DIRECTORY)
-            list(APPEND _hppe_dirs "${_src_dir}")
+    get_target_property(_type "${target}" TYPE)
+    get_target_property(_sources "${target}" SOURCES)
+    get_target_property(_includes "${target}" INCLUDE_DIRECTORIES)
+    get_target_property(_interface "${target}" INTERFACE_INCLUDE_DIRECTORIES)
+    foreach(_list _sources _includes _interface)
+        if(NOT ${_list})
+            set(${_list})
         endif()
     endforeach()
-    list(REMOVE_DUPLICATES _hppe_dirs)
-    foreach(_dir IN LISTS _hppe_dirs)
-        if(IS_DIRECTORY "${_dir}")
-            file(GLOB_RECURSE _found_hppe CONFIGURE_DEPENDS "${_dir}/*.hppe")
-            list(APPEND _all_sources ${_found_hppe})
-        endif()
-    endforeach()
-    list(REMOVE_DUPLICATES _all_sources)
+    _cxxe_plain_directories(_includes ${_includes})
+    _cxxe_plain_directories(_interface ${_interface})
+    set(_root "${CMAKE_CURRENT_BINARY_DIR}/cxxe-generated/${target}")
 
-    # Generated counterparts of the include directories, searched first.
-    set(_generated_include_dirs "${_output_dir}")
-    foreach(_inc IN LISTS _absolute_include_dirs)
-        file(RELATIVE_PATH _inc_rel "${CMAKE_CURRENT_SOURCE_DIR}" "${_inc}")
-        if(NOT _inc_rel MATCHES "^\\.\\." AND NOT IS_ABSOLUTE "${_inc_rel}")
-            list(APPEND _generated_include_dirs "${_output_dir}/${_inc_rel}")
-        endif()
-    endforeach()
-
-    set(_generated)
-    foreach(_abs_source IN LISTS _all_sources)
-        if(NOT EXISTS "${_abs_source}")
-            message(FATAL_ERROR "CXXE source does not exist: ${_abs_source}")
-        endif()
-
-        get_filename_component(_ext "${_abs_source}" LAST_EXT)
-        if(NOT _ext STREQUAL ".cppe" AND NOT _ext STREQUAL ".hppe")
-            list(APPEND _generated "${_abs_source}")
+    # Files to translate, and directories of the sources.
+    set(_inputs)
+    set(_kept)
+    set(_source_dirs)
+    foreach(_source IN LISTS _sources)
+        if(_source MATCHES "\\$<")
+            list(APPEND _kept "${_source}")
             continue()
         endif()
-
-        file(RELATIVE_PATH _rel "${CMAKE_CURRENT_SOURCE_DIR}" "${_abs_source}")
-        # Sources outside the current source tree are given a stable hashed
-        # directory so ../ paths can never escape the generated directory.
-        if(_rel MATCHES "^\\.\\.")
-            string(MD5 _hash "${_abs_source}")
-            get_filename_component(_base "${_abs_source}" NAME_WE)
-            set(_rel "external/${_hash}/${_base}${_ext}")
+        cmake_path(ABSOLUTE_PATH _source BASE_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" NORMALIZE OUTPUT_VARIABLE _absolute)
+        if(NOT EXISTS "${_absolute}" AND _source MATCHES "\\.(cpp|hpp|h)$" AND EXISTS "${_absolute}e")
+            string(APPEND _source "e") # migrated: the target still names x.cpp
+            string(APPEND _absolute "e")
         endif()
-        string(REGEX REPLACE "\\.(cpp|hpp)e$" ".\\1" _rel_cpp "${_rel}")
-        set(_output "${_output_dir}/${_rel_cpp}")
-        get_filename_component(_output_parent "${_output}" DIRECTORY)
+        if(_source MATCHES "\\.(cppe|hppe|he)$")
+            if(NOT EXISTS "${_absolute}")
+                message(FATAL_ERROR "Source of the target '${target}' not found: ${_absolute}")
+            endif()
+            list(APPEND _inputs "${_absolute}")
+        else()
+            list(APPEND _kept "${_source}")
+        endif()
+        cmake_path(GET _absolute PARENT_PATH _dir)
+        list(APPEND _source_dirs "${_dir}")
+    endforeach()
+    list(REMOVE_DUPLICATES _source_dirs)
+    foreach(_dir IN LISTS _source_dirs)
+        file(GLOB _headers CONFIGURE_DEPENDS "${_dir}/*.hppe" "${_dir}/*.he")
+        list(APPEND _inputs ${_headers})
+    endforeach()
+    foreach(_dir IN LISTS _includes _interface)
+        file(GLOB_RECURSE _headers CONFIGURE_DEPENDS "${_dir}/*.hppe" "${_dir}/*.he")
+        list(APPEND _inputs ${_headers})
+    endforeach()
+    list(REMOVE_DUPLICATES _inputs)
+    if(NOT CMAKE_BINARY_DIR STREQUAL CMAKE_SOURCE_DIR)
+        string(REGEX REPLACE "([][+.*()^$?|\\\\])" "\\\\\\1" _build_regex "${CMAKE_BINARY_DIR}")
+        list(FILTER _inputs EXCLUDE REGEX "^${_build_regex}/")
+    endif()
 
+    # cxxe reads the original headers, not the generated ones.
+    if(_type STREQUAL "INTERFACE_LIBRARY")
+        set(_all "$<TARGET_PROPERTY:${target},INTERFACE_INCLUDE_DIRECTORIES>")
+    else()
+        set(_all "$<TARGET_PROPERTY:${target},INCLUDE_DIRECTORIES>")
+    endif()
+    set(_original "$<FILTER:${_all},EXCLUDE,/cxxe-generated/>")
+
+    set(_generated)
+    foreach(_input IN LISTS _inputs)
+        string(REGEX REPLACE "e$" "" _name "${_input}")
+        _cxxe_generated_path(_output "${_root}" "${_name}")
+        cmake_path(GET _output PARENT_PATH _output_dir)
+        file(MAKE_DIRECTORY "${_output_dir}")
+        cmake_path(RELATIVE_PATH _input BASE_DIRECTORY "${CMAKE_SOURCE_DIR}" OUTPUT_VARIABLE _shown)
         add_custom_command(
             OUTPUT "${_output}"
-            COMMAND "${CMAKE_COMMAND}" -E make_directory "${_output_parent}"
-            COMMAND ${CXXE_COMMAND} ${_include_args} translate "${_abs_source}" "${_output}"
-            DEPENDS "${_abs_source}" ${CXXE_COMMAND} ${ARG_DEPENDS} ${_header_deps}
-            COMMENT "CXXE ${_rel} -> ${_rel_cpp}"
+            COMMAND ${CXXE_COMMAND} "$<$<BOOL:${_original}>:-I$<JOIN:${_original},;-I>>" -MF "${_output}.d" translate "${_input}" "${_output}"
+            DEPENDS "${_input}" ${CXXE_COMMAND}
+            DEPFILE "${_output}.d"
+            COMMENT "CXXE ${_shown}"
+            COMMAND_EXPAND_LISTS
             VERBATIM
         )
-
         set_source_files_properties("${_output}" PROPERTIES GENERATED TRUE)
         list(APPEND _generated "${_output}")
     endforeach()
 
-    set(${OUT_VAR} "${_generated}" PARENT_SCOPE)
-    set(${OUT_VAR}_INCLUDE_DIRS "${_generated_include_dirs}" PARENT_SCOPE)
+    # Generated directories come first.
+    set(_generated_dirs)
+    foreach(_dir IN LISTS _includes)
+        _cxxe_generated_path(_mapped "${_root}" "${_dir}")
+        list(APPEND _generated_dirs "${_mapped}")
+    endforeach()
+
+    # `#include "y.h"` is searched next to the file that contains it. That file
+    # may have been generated while y.h was not, or the opposite: look in both
+    # directories.
+    set(_neighbours)
+    set(_public_neighbours)
+    foreach(_input IN LISTS _inputs)
+        cmake_path(GET _input PARENT_PATH _dir)
+        list(APPEND _source_dirs "${_dir}")
+        foreach(_public IN LISTS _interface)
+            cmake_path(IS_PREFIX _public "${_dir}" _is_public)
+            if(_is_public)
+                _cxxe_generated_path(_mapped "${_root}" "${_dir}")
+                list(APPEND _public_neighbours "${_mapped}" "${_dir}")
+            endif()
+        endforeach()
+    endforeach()
+    foreach(_dir IN LISTS _source_dirs)
+        _cxxe_generated_path(_mapped "${_root}" "${_dir}")
+        list(APPEND _neighbours "${_mapped}" "${_dir}")
+    endforeach()
+    list(REMOVE_DUPLICATES _neighbours)
+    list(REMOVE_DUPLICATES _public_neighbours)
+    set(_generated_interface)
+    foreach(_dir IN LISTS _interface)
+        _cxxe_generated_path(_mapped "${_root}" "${_dir}")
+        list(APPEND _generated_interface "$<BUILD_INTERFACE:${_mapped}>")
+    endforeach()
+
+    # The generated headers may include the runtime and the standard headers.
+    _cxxe_prepare_runtime(_runtime_dir)
+    if(_generated_interface)
+        target_include_directories("${target}" INTERFACE "$<BUILD_INTERFACE:${_runtime_dir}>" "$<BUILD_INTERFACE:${CXXE_STDE_DIR}>")
+        target_include_directories("${target}" BEFORE INTERFACE ${_generated_interface})
+        _cxxe_quote_directories("${target}" INTERFACE ${_public_neighbours})
+    endif()
+
+    if(_type STREQUAL "INTERFACE_LIBRARY") # header-only: nothing is compiled
+        add_custom_target("${target}_cxxe" DEPENDS ${_generated} "${_runtime_dir}/cxxe_runtime.hpp")
+        add_dependencies("${target}" "${target}_cxxe")
+        return()
+    endif()
+    set_target_properties("${target}" PROPERTIES SOURCES "${_kept};${_generated}")
+    target_include_directories("${target}" BEFORE PRIVATE ${_generated_dirs})
+    target_include_directories("${target}" PRIVATE "${CXXE_STDE_DIR}")
+    _cxxe_quote_directories("${target}" PRIVATE ${_neighbours})
+    cxxe_enable_runtime("${target}")
+endfunction()
+
+function(cxxe_enable target)
+    if(NOT TARGET "${target}")
+        message(FATAL_ERROR "cxxe_enable: there is no target '${target}'")
+    endif()
+    get_target_property(_directory "${target}" SOURCE_DIR)
+    if(NOT _directory STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+        message(FATAL_ERROR "cxxe_enable(${target}) must be called in the directory that creates the target: ${_directory}")
+    endif()
+    get_target_property(_enabled "${target}" CXXE_ENABLED)
+    if(_enabled)
+        return()
+    endif()
+    _cxxe_find() # report a missing compiler here
+    set_target_properties("${target}" PROPERTIES CXXE_ENABLED TRUE)
+    cmake_language(EVAL CODE "cmake_language(DEFER CALL _cxxe_process [[${target}]])")
 endfunction()
 
 function(cxxe_add_executable target)
-    set(options WIN32 MACOSX_BUNDLE EXCLUDE_FROM_ALL)
-    set(oneValueArgs OUTPUT_DIRECTORY)
-    set(multiValueArgs SOURCES INCLUDE_DIRS DEPENDS)
-    cmake_parse_arguments(PARSE_ARGV 1 ARG
-        "${options}" "${oneValueArgs}" "${multiValueArgs}")
-
-    if(ARG_UNPARSED_ARGUMENTS)
-        list(APPEND ARG_SOURCES ${ARG_UNPARSED_ARGUMENTS})
-    endif()
-    if(NOT ARG_SOURCES)
-        message(FATAL_ERROR "cxxe_add_executable(${target}): no source files")
-    endif()
-
-    _cxxe_find()
-    if(ARG_OUTPUT_DIRECTORY)
-        set(_out_dir "${ARG_OUTPUT_DIRECTORY}")
-    else()
-        set(_out_dir "${CMAKE_CURRENT_BINARY_DIR}/cxxe/${target}")
-    endif()
-
-    cxxe_transform_sources(_cxxe_sources
-        SOURCES ${ARG_SOURCES}
-        INCLUDE_DIRS ${ARG_INCLUDE_DIRS}
-        DEPENDS ${ARG_DEPENDS}
-        OUTPUT_DIRECTORY "${_out_dir}")
-
-    set(_add_args)
-    if(ARG_WIN32)
-        list(APPEND _add_args WIN32)
-    endif()
-    if(ARG_MACOSX_BUNDLE)
-        list(APPEND _add_args MACOSX_BUNDLE)
-    endif()
-    if(ARG_EXCLUDE_FROM_ALL)
-        list(APPEND _add_args EXCLUDE_FROM_ALL)
-    endif()
-    add_executable("${target}" ${_add_args} ${_cxxe_sources})
-    target_include_directories("${target}" BEFORE PRIVATE ${_cxxe_sources_INCLUDE_DIRS})
-    target_include_directories("${target}" PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}"
-        ${ARG_INCLUDE_DIRS}
-        "${CXXE_STDE_DIR}"
-    )
-
-    # The CXXE runtime is always compiled directly into CXXE targets.
-    cxxe_enable_runtime("${target}")
+    cmake_parse_arguments(PARSE_ARGV 1 ARG "WIN32;MACOSX_BUNDLE;EXCLUDE_FROM_ALL" "" "SOURCES;INCLUDE_DIRS")
+    set(_options)
+    foreach(_option WIN32 MACOSX_BUNDLE EXCLUDE_FROM_ALL)
+        if(ARG_${_option})
+            list(APPEND _options ${_option})
+        endif()
+    endforeach()
+    add_executable("${target}" ${_options} ${ARG_SOURCES} ${ARG_UNPARSED_ARGUMENTS})
+    target_include_directories("${target}" PRIVATE ${ARG_INCLUDE_DIRS})
+    cxxe_enable("${target}")
 endfunction()
 
 function(cxxe_add_library target)
-    set(options STATIC SHARED MODULE EXCLUDE_FROM_ALL)
-    set(oneValueArgs OUTPUT_DIRECTORY)
-    set(multiValueArgs SOURCES INCLUDE_DIRS DEPENDS)
-    cmake_parse_arguments(PARSE_ARGV 1 ARG
-        "${options}" "${oneValueArgs}" "${multiValueArgs}")
-
-    if(ARG_UNPARSED_ARGUMENTS)
-        list(APPEND ARG_SOURCES ${ARG_UNPARSED_ARGUMENTS})
-    endif()
-    if(NOT ARG_SOURCES)
-        message(FATAL_ERROR "cxxe_add_library(${target}): no source files")
-    endif()
-
-    _cxxe_find()
-    set(_lib_type_count 0)
-    if(ARG_STATIC)
-        math(EXPR _lib_type_count "${_lib_type_count} + 1")
-    endif()
-    if(ARG_SHARED)
-        math(EXPR _lib_type_count "${_lib_type_count} + 1")
-    endif()
-    if(ARG_MODULE)
-        math(EXPR _lib_type_count "${_lib_type_count} + 1")
-    endif()
-    if(_lib_type_count GREATER 1)
-        message(FATAL_ERROR
-            "cxxe_add_library(${target}): STATIC, SHARED and MODULE are mutually exclusive")
-    endif()
-
-    if(ARG_OUTPUT_DIRECTORY)
-        set(_out_dir "${ARG_OUTPUT_DIRECTORY}")
-    else()
-        set(_out_dir "${CMAKE_CURRENT_BINARY_DIR}/cxxe/${target}")
-    endif()
-
-    cxxe_transform_sources(_cxxe_sources
-        SOURCES ${ARG_SOURCES}
-        INCLUDE_DIRS ${ARG_INCLUDE_DIRS}
-        DEPENDS ${ARG_DEPENDS}
-        OUTPUT_DIRECTORY "${_out_dir}")
-
-    set(_type_args)
-    if(ARG_STATIC)
-        list(APPEND _type_args STATIC)
-    endif()
-    if(ARG_SHARED)
-        list(APPEND _type_args SHARED)
-    endif()
-    if(ARG_MODULE)
-        list(APPEND _type_args MODULE)
-    endif()
-    if(ARG_EXCLUDE_FROM_ALL)
-        list(APPEND _type_args EXCLUDE_FROM_ALL)
-    endif()
-    add_library("${target}" ${_type_args} ${_cxxe_sources})
-    target_include_directories("${target}" BEFORE PRIVATE ${_cxxe_sources_INCLUDE_DIRS})
-    target_include_directories("${target}" PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}"
-        ${ARG_INCLUDE_DIRS}
-        "${CXXE_STDE_DIR}"
-    )
-
-    # The CXXE runtime is always compiled directly into CXXE targets.
-    cxxe_enable_runtime("${target}")
+    cmake_parse_arguments(PARSE_ARGV 1 ARG "STATIC;SHARED;MODULE;OBJECT;EXCLUDE_FROM_ALL" "" "SOURCES;INCLUDE_DIRS")
+    set(_options)
+    foreach(_option STATIC SHARED MODULE OBJECT EXCLUDE_FROM_ALL)
+        if(ARG_${_option})
+            list(APPEND _options ${_option})
+        endif()
+    endforeach()
+    add_library("${target}" ${_options} ${ARG_SOURCES} ${ARG_UNPARSED_ARGUMENTS})
+    target_include_directories("${target}" PRIVATE ${ARG_INCLUDE_DIRS})
+    cxxe_enable("${target}")
 endfunction()
