@@ -41,6 +41,7 @@ typedef struct {
     int is_static;
     int copied;        /* number: moving it copies it */
     int unknown_type;  /* auto */
+    int own;
     int rvalue;        /* T&& parameter: the caller owns the object */
 } Var;
 
@@ -75,7 +76,6 @@ typedef struct {
 typedef struct {
     const IR *ir;
     const TokenVec *tv;
-    const uint8_t *safe;
     const IRNode *fn;
     Var *vars;
     size_t var_n;
@@ -84,6 +84,7 @@ typedef struct {
     State now;
     State *breaks, *continues, *entry; /* of the innermost loop or switch; entry: state at its cases */
     int in_lambda;
+    const uint8_t *own; /* set outside of safe code: only these variables matter */
 } Walk;
 
 static size_t walk_statement(Walk *w, size_t i, size_t last);
@@ -174,6 +175,7 @@ static size_t declare(Walk *w, const char *name, size_t token, VarKind kind) {
     v->declared = token;
     v->kind = kind;
     v->visible = 1;
+    v->own = w->own && w->own[token];
     state_reserve(&w->now, w->var_n, w->loan_n);
     memset(&w->now.vars[i], 0, sizeof(w->now.vars[i]));
     for (token = 0; token < w->loan_n; ++token) if (w->loans[token].holder == i) w->now.loans[token] = 0;
@@ -261,6 +263,7 @@ static void check_use(Walk *w, size_t var, size_t token) {
     const VarState *s;
     if (var >= w->now.var_n || w->now.dead) return;
     s = &w->now.vars[var];
+    if (w->own && !(s->status == MOVED ? w->vars[var].own : s->status == BROKEN && w->vars[s->culprit].own)) return;
     if (s->status == MOVED) ir_die_at(w->ir, token, "'%s' is used after being moved (line %u)", w->vars[var].name, line_of(w, s->where));
     if (s->status == BROKEN) {
         const char *owner = w->vars[s->culprit].name;
@@ -426,7 +429,7 @@ static int names_view(const TokenVec *tv, size_t a, size_t b) {
 }
 
 /* Capture list and body of the lambda at i. Returns its last token. */
-static size_t lambda_parts(const TokenVec *tv, size_t i, size_t last, size_t *open, size_t *close) {
+size_t lambda_parts(const TokenVec *tv, size_t i, size_t last, size_t *open, size_t *close) {
     size_t j = tok_match(tv, i);
     *open = *close = TOK_NONE;
     if (j == TOK_NONE) return i;
@@ -440,7 +443,7 @@ static size_t lambda_parts(const TokenVec *tv, size_t i, size_t last, size_t *op
     return *close == TOK_NONE || *close > last ? i : *close;
 }
 
-static int is_lambda(const TokenVec *tv, size_t i) {
+int is_lambda(const TokenVec *tv, size_t i) {
     return tok_is(tv, i, "[") && !tok_is(tv, i + 1, "[") && !(i > 0 && (is_operand_before(tv, i - 1) || tok_is(tv, i - 1, "[") || tok_is(tv, i - 1, ">")));
 }
 
@@ -817,7 +820,7 @@ static void walk_expression(Walk *w, size_t a, size_t b) {
                 const Var *o = &w->vars[list.v[k].owner];
                 size_t target = var_at(w, a);
                 if (target != TOK_NONE && !w->vars[target].outer) { add_loan(w, target, &list.v[k]); continue; }
-                if (o->kind == VALUE && !o->outer && !o->is_static)
+                if (o->kind == VALUE && !o->outer && !o->is_static && (!w->own || o->own))
                     ir_die_at(w->ir, end + 2, "the address of '%s' is stored in '%s', which lives longer", o->name, tok_text(tv, end));
             }
             list_free(&list);
@@ -892,7 +895,7 @@ static void end_scope(Walk *w, size_t base) {
         if (w->vars[i].is_static || w->now.dead) continue;
         for (k = 0; k < w->loan_n && k < w->now.loan_n; ++k) {
             const Loan *l = &w->loans[k];
-            if (w->now.loans[k] && l->owner == i && w->vars[l->holder].visible && w->vars[l->holder].outer)
+            if (w->now.loans[k] && l->owner == i && w->vars[l->holder].visible && w->vars[l->holder].outer && (!w->own || w->vars[i].own))
                 ir_die_at(w->ir, l->token, "the address of '%s' is stored in '%s', which lives longer", w->vars[i].name, w->vars[l->holder].name);
         }
         break_loans_of(w, i, "", BY_END, w->vars[i].declared);
@@ -998,6 +1001,12 @@ static size_t find_top_level(const TokenVec *tv, size_t a, size_t b, const char 
     return TOK_NONE;
 }
 
+/* Last token of the statement at i, without walking it. */
+static size_t body_end(const Walk *w, size_t i, size_t last) {
+    size_t end = tok_is(w->tv, i, "{") ? tok_match(w->tv, i) : find_top_level(w->tv, i, last, ";");
+    return end == TOK_NONE || end > last ? last : end;
+}
+
 /* The range-for has a hidden variable that borrows the container during the
    whole loop: changing the container breaks it. */
 static size_t walk_for(Walk *w, size_t i, size_t last) {
@@ -1023,6 +1032,7 @@ static size_t walk_for(Walk *w, size_t i, size_t last) {
         LoanList list = { NULL, 0 };
         if (semi != TOK_NONE) walk_simple(w, open + 1, semi - 1);
         colon = find_top_level(tv, start, close - 1, ":");
+        if (colon == TOK_NONE && w->own) { leave_scope(w, visible, n); return body_end(w, close + 1, last); }
         if (colon == TOK_NONE) ir_die_at(w->ir, i, "this loop cannot be checked in safe code");
         range = read_place(w, colon + 1, close - 1);
         if (range.end == close - 1 && range.method == TOK_NONE) {
@@ -1151,6 +1161,7 @@ static void check_return(Walk *w, size_t a, size_t b) {
     for (i = 0; i < list.n; ++i) {
         const Var *o = &w->vars[list.v[i].owner];
         if (o->outer || o->rvalue || o->is_static || (o->kind != VALUE && o->kind != CLOSURE)) continue;
+        if (w->own && !o->own) continue;
         ir_die_at(w->ir, a, "the function returns a reference to '%s', which is destroyed when it ends", o->name);
     }
     list_free(&list);
@@ -1271,13 +1282,13 @@ static void declare_parameters(Walk *w, const IRNode *fn) {
 }
 
 /* Walks the statements a..b, body of fn or safe block inside it. */
-static void walk_function(const IR *ir, const uint8_t *safe, const IRNode *fn, size_t a, size_t b) {
+static void walk_function(const IR *ir, const uint8_t *own, const IRNode *fn, size_t a, size_t b) {
     Walk w;
     size_t i;
     memset(&w, 0, sizeof(w));
     w.ir = ir;
     w.tv = &ir->tokens;
-    w.safe = safe;
+    w.own = own;
     w.fn = fn;
     if (fn) declare_parameters(&w, fn);
     if (fn && fn->kind == N_CONSTRUCTOR && a == (size_t)fn->tok_b + 1) { /* : member(value)... */
@@ -1300,13 +1311,30 @@ void check_borrows(const IR *ir, const uint8_t *safe) {
         if (n->flags & NF_EXTERNAL_DECL) continue;
         switch (n->kind) {
         case N_FUNCTION: case N_METHOD: case N_CONSTRUCTOR: case N_DESTRUCTOR: case N_OPERATOR_FUNCTION: case N_PROPERTY_GET: case N_PROPERTY_SET:
-            if (n->tok_b != UINT64_MAX && safe[n->tok_b]) walk_function(ir, safe, n, (size_t)n->tok_b + 1, (size_t)n->last_tok - 1);
+            if (n->tok_b != UINT64_MAX && safe[n->tok_b]) walk_function(ir, NULL, n, (size_t)n->tok_b + 1, (size_t)n->last_tok - 1);
             break;
         case N_SAFE: /* a block in ordinary code */
             if (n->aux && !safe[n->first_tok] && tok_is(&ir->tokens, (size_t)n->tok_a, "{") && n->tok_b > n->tok_a + 1) {
                 int64_t body = enclosing_body(ir, (size_t)n->first_tok);
-                walk_function(ir, safe, body >= 0 ? &ir->nodes[body] : NULL, (size_t)n->tok_a + 1, (size_t)n->tok_b - 1);
+                walk_function(ir, NULL, body >= 0 ? &ir->nodes[body] : NULL, (size_t)n->tok_a + 1, (size_t)n->tok_b - 1);
             }
+            break;
+        default: break;
+        }
+    }
+}
+
+void check_own_moves(const IR *ir, const uint8_t *own) {
+    size_t i, k;
+    for (i = 0; i < ir->node_count; ++i) {
+        const IRNode *n = &ir->nodes[i];
+        int found = 0;
+        if (n->flags & NF_EXTERNAL_DECL) continue;
+        switch (n->kind) {
+        case N_FUNCTION: case N_METHOD: case N_CONSTRUCTOR: case N_DESTRUCTOR: case N_OPERATOR_FUNCTION: case N_PROPERTY_GET: case N_PROPERTY_SET:
+            if (n->tok_b == UINT64_MAX) break;
+            for (k = (size_t)n->first_tok; k <= (size_t)n->last_tok && !found; ++k) found = own[k];
+            if (found) walk_function(ir, own, n, (size_t)n->tok_b + 1, (size_t)n->last_tok - 1);
             break;
         default: break;
         }
