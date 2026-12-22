@@ -6,7 +6,7 @@
 # This file deliberately does NOT replace CMAKE_CXX_COMPILER.  CXXE is a
 # source-to-source frontend; GCC/MSVC/Clang remains the actual C++ compiler.
 
-cmake_minimum_required(VERSION 3.24)
+cmake_minimum_required(VERSION 3.21)
 
 set(CXXE_CMAKE_DIR "${CMAKE_CURRENT_LIST_DIR}" CACHE PATH
     "Directory containing CXXE.cmake")
