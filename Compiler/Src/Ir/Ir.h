@@ -117,6 +117,10 @@ typedef enum {
     N_NULL_SAFE,
     N_COALESCE,
     N_INTERP_STRING,
+    N_SPAWN,        /* spawn call / block; aux: the N_PARALLEL that waits for it, or UINT64_MAX */
+    N_PARALLEL,     /* parallel { } */
+    N_PARALLEL_FOR,
+    N_LOCK,         /* lock (mutex) { } */
     N_SAFE,       /* the word safe or unsafe */
     N_SAFE_CHECK, /* expression checked at run time; aux: SafeCheck */
     N_UNKNOWN
@@ -185,6 +189,8 @@ typedef struct {
          property accesses  tok_a separator (`.` `->` `?->`), tok_b operator
          defer              tok_a, tok_b first and last token of the body
          match              tok_a last token of the subject, tok_b `{`
+         spawn, lock,       tok_a, tok_b first and last token of the call or body
+           parallel
          safe, unsafe       tok_a..tok_b what the word applies to, aux 1 or 0
          null-safe chains   tok_a the `?->`; coalescing: tok_a the `??` */
     uint64_t tok_a;

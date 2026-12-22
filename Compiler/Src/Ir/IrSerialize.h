@@ -11,7 +11,7 @@
 #include "Ir/Ir.h"
 
 #define CPIR_MAGIC "CPIR"
-#define CPIR_VERSION 13u
+#define CPIR_VERSION 14u
 
 void save_ir(const IR *ir, const char *path);
 void load_ir(IR *ir, const char *path);
