@@ -19,6 +19,7 @@
 #include "Core/StrBuf.h"
 #include "Ir/Ir.h"
 #include "Lexer/TokenNav.h"
+#include "Sema/TypeLookup.h"
 
 /* Identifier replaced while a decorator or accessor body is being copied. */
 typedef struct {
@@ -46,6 +47,9 @@ typedef struct Emit {
     size_t insert_n;
     int dynamic_is_a_name; /* the file declares an enumerator called `dynamic` */
     int needs_runtime;
+    int needs_tasks;       /* <task> must be included */
+    Str *detached;         /* spawn f(name=value): receives the values, or NULL */
+    unsigned detached_n;
     char *registry;        /* namespace of this file's register_all(), or NULL */
     size_t floor;          /* nodes before this position of `order` are being emitted */
     int no_checks;         /* leave out the checks of safe code (in decltype) */
@@ -83,6 +87,12 @@ void emit_decorated_function(Emit *e, const IRNode *fn);
 void emit_get_member(Emit *e, const IRNode *node);
 void emit_factory_call(Emit *e, const IRNode *node);
 
+void emit_spawn(Emit *e, const IRNode *node);
+void emit_parallel(Emit *e, const IRNode *node);
+void emit_parallel_for(Emit *e, const IRNode *node);
+void emit_lock(Emit *e, const IRNode *node);
+/* Reports a return, break or goto that would leave a..b, called `place`. */
+void check_jumps(const IR *ir, size_t a, size_t b, const char *place);
 void emit_safe_check(Emit *e, const IRNode *node);
 
 int is_decorated_function(const IR *ir, const IRNode *n);

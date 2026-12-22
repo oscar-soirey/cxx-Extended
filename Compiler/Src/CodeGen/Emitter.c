@@ -101,6 +101,7 @@ static int has_emitter(const IR *ir, const IRNode *n) {
     switch (n->kind) {
     case N_DECORATOR: case N_CUSTOM_DECORATOR: case N_PROPERTY: case N_GET_MEMBER: case N_MATCH_STMT:
     case N_DEFER_STMT: case N_NULL_SAFE: case N_COALESCE: case N_INTERP_STRING: case N_SAFE: case N_SAFE_CHECK:
+    case N_SPAWN: case N_PARALLEL: case N_PARALLEL_FOR: case N_LOCK:
         return 1;
     case N_INCLUDE:
         return includes_cxxe_header(n);
@@ -125,6 +126,10 @@ static void emit_node(Emit *e, const IRNode *n) {
     case N_NULL_SAFE: emit_null_safe(e, n, 0); break;
     case N_COALESCE: emit_coalesce(e, n); break;
     case N_INTERP_STRING: emit_interpolated_string(e, n); break;
+    case N_SPAWN: emit_spawn(e, n); break;
+    case N_PARALLEL: emit_parallel(e, n); break;
+    case N_PARALLEL_FOR: emit_parallel_for(e, n); break;
+    case N_LOCK: emit_lock(e, n); break;
     case N_SAFE_CHECK: emit_safe_check(e, n); break;
     case N_PROPERTY_ACCESS: case N_ASSIGN_EXPR: case N_UNARY_EXPR: emit_property_operation(e, n); break;
     case N_FUNCTION: case N_METHOD: emit_decorated_function(e, n); break;
@@ -367,6 +372,7 @@ static void insert_prelude(const Emit *e, Str *out, size_t at, uint32_t line) {
     str_putn(&full, out->data, at);
     if (at && out->data[at - 1] != '\n') str_ch(&full, '\n');
     str_put(&full, "#include \"cxxe_runtime.hpp\"\n");
+    if (e->needs_tasks) str_put(&full, "#include <task>\n");
     if (e->registry) {
         str_put(&full, "namespace ");
         str_put(&full, e->registry);
@@ -397,7 +403,7 @@ void emit_cpp_to_str(const IR *ir, Str *result) {
     at = out.len;
     if (split < end) { emit_file_range(&e, &ls, split, end - 1); put_trivia(&e, end); }
     if (e.registry) emit_registry(&e);
-    if (e.needs_runtime || e.registry) insert_prelude(&e, &out, at, ir->tokens.v[split].line);
+    if (e.needs_runtime || e.needs_tasks || e.registry) insert_prelude(&e, &out, at, ir->tokens.v[split].line);
 
     emit_free(&e);
     /* Plain C++ is copied byte for byte. Otherwise compiler messages must name
