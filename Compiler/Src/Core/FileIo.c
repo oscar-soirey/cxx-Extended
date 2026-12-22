@@ -1,12 +1,20 @@
 /*
  * Core/FileIo.c
  *
- * Whole-file binary read/write helpers.
+ * Whole-file read/write and directory creation.
  */
 
 #include "Core/Common.h"
 #include "Core/FileIo.h"
 #include "Core/Memory.h"
+
+#ifdef _WIN32
+#include <direct.h>
+#define MAKE_DIR(path) _mkdir(path)
+#else
+#include <sys/stat.h>
+#define MAKE_DIR(path) mkdir((path), 0777)
+#endif
 
 uint8_t *read_bytes(const char *path, size_t *size_out) {
     FILE *f = fopen(path, "rb");
@@ -36,4 +44,19 @@ void write_bytes(const char *path, const void *data, size_t n) {
         die("cannot write '%s'", path);
     }
     if (fclose(f) != 0) die("cannot close '%s'", path);
+}
+
+int make_directories(const char *path) {
+    char *tmp = xstrdup0(path), *p;
+    int ok = *path != 0;
+    for (p = tmp; ok && *p; ++p) {
+        char c = *p;
+        if ((c != '/' && c != '\\') || p == tmp || p[-1] == ':') continue;
+        *p = 0;
+        ok = MAKE_DIR(tmp) == 0 || errno == EEXIST;
+        *p = c;
+    }
+    ok = ok && (MAKE_DIR(tmp) == 0 || errno == EEXIST);
+    free(tmp);
+    return ok;
 }
