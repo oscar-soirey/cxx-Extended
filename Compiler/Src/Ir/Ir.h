@@ -181,6 +181,15 @@ typedef struct {
     int64_t prev_sibling;
 } IRNode;
 
+/* Lookup tables built on demand by ir_index() once parsing is over. */
+typedef struct {
+    int64_t *body_of;     /* innermost function or accessor of each token, -1 */
+    int64_t *types;       /* classes, enums and aliases */
+    size_t type_n;
+    int64_t *callables;   /* functions, methods, constructors, lambdas */
+    size_t callable_n;
+} IRIndex;
+
 typedef struct {
     uint8_t *source;
     size_t source_size;
@@ -189,6 +198,7 @@ typedef struct {
     size_t node_count;
     size_t node_cap;
     char *path; /* source path for diagnostics (not serialized) */
+    IRIndex *index;
 } IR;
 
 void ir_init(IR *ir);
@@ -200,6 +210,8 @@ void ir_warn_at(const IR *ir, uint64_t tok, const char *fmt, ...);
 void ir_free(IR *ir);
 int64_t ir_add_node(IR *ir, NodeKind kind, uint64_t first, uint64_t last, int64_t parent);
 void ir_add_child(IR *ir, int64_t parent, int64_t child);
+/* Declarations must not be added afterwards; other nodes may. */
+const IRIndex *ir_index(const IR *ir);
 const char *node_kind_name(NodeKind k);
 
 #endif /* CXXE_IR_IR_H */

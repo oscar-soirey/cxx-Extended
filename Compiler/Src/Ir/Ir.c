@@ -44,6 +44,13 @@ static void ir_free_nodes(IR *ir) {
         free(ir->nodes[i].resolved_name);
     }
     free(ir->nodes);
+    if (ir->index) {
+        free(ir->index->body_of);
+        free(ir->index->types);
+        free(ir->index->callables);
+        free(ir->index);
+        ir->index = NULL;
+    }
     ir->nodes = NULL;
     ir->node_count = ir->node_cap = 0;
 }
@@ -94,6 +101,42 @@ void ir_add_child(IR *ir, int64_t parent, int64_t child) {
         p->first_child = child;
     }
     p->last_child = child;
+}
+
+static int is_function(NodeKind k) {
+    return k == N_FUNCTION || k == N_METHOD || k == N_CONSTRUCTOR || k == N_DESTRUCTOR || k == N_OPERATOR_FUNCTION;
+}
+
+static int has_body_table_entry(const IRNode *n) {
+    if (n->flags & NF_EXTERNAL_DECL) return 0;
+    return is_function(n->kind) || n->kind == N_PROPERTY_GET || n->kind == N_PROPERTY_SET || n->kind == N_CUSTOM_DECORATOR;
+}
+
+const IRIndex *ir_index(const IR *ir) {
+    IRIndex *x;
+    size_t i, t;
+    if (ir->index) return ir->index;
+    x = (IRIndex *)xcalloc(1, sizeof(*x));
+    x->body_of = (int64_t *)xmalloc((ir->tokens.n + 1) * sizeof(int64_t));
+    x->types = (int64_t *)xmalloc((ir->node_count + 1) * sizeof(int64_t));
+    x->callables = (int64_t *)xmalloc((ir->node_count + 1) * sizeof(int64_t));
+    for (t = 0; t < ir->tokens.n; ++t) x->body_of[t] = -1;
+    for (i = 0; i < ir->node_count; ++i) {
+        const IRNode *n = &ir->nodes[i];
+        switch (n->kind) {
+        case N_CLASS: case N_STRUCT: case N_UNION: case N_ENUM: case N_USING_DECL: case N_TYPEDEF:
+            x->types[x->type_n++] = (int64_t)i;
+            break;
+        default:
+            if (is_function(n->kind) || n->kind == N_LAMBDA) x->callables[x->callable_n++] = (int64_t)i;
+        }
+        /* Parameters and constructor initialisers belong to the function. A
+           nested body comes after the one that contains it. */
+        if (has_body_table_entry(n))
+            for (t = (size_t)(n->tok_a != UINT64_MAX ? n->tok_a : n->first_tok); t <= n->last_tok && t < ir->tokens.n; ++t) x->body_of[t] = (int64_t)i;
+    }
+    ((IR *)ir)->index = x; /* a cache: the IR is logically const */
+    return x;
 }
 
 const char *node_kind_name(NodeKind k) {

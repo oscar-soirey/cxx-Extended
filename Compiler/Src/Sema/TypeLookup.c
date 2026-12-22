@@ -46,17 +46,7 @@ static int is_function_kind(NodeKind k) {
 }
 
 int64_t enclosing_body(const IR *ir, size_t tok) {
-    size_t i;
-    int64_t best = -1;
-    for (i = 0; i < ir->node_count; ++i) {
-        const IRNode *n = &ir->nodes[i];
-        if (n->flags & NF_EXTERNAL_DECL || n->first_tok > tok || n->last_tok < tok) continue;
-        if (!is_function_kind(n->kind) && n->kind != N_PROPERTY_GET && n->kind != N_PROPERTY_SET && n->kind != N_CUSTOM_DECORATOR) continue;
-        /* Parameters and constructor initialisers belong to the function. */
-        if (n->tok_a != UINT64_MAX && n->tok_a > tok) continue;
-        if (best < 0 || n->first_tok >= ir->nodes[best].first_tok) best = (int64_t)i;
-    }
-    return best;
+    return tok < ir->tokens.n ? ir_index(ir)->body_of[tok] : -1;
 }
 
 /* "A::B::c" -> "A::B" (empty for an unqualified name). */
@@ -113,6 +103,7 @@ static char *class_name_of_type(const char *t) {
 }
 
 static int64_t find_class_depth(const IR *ir, const char *name, const char *scope, int depth) {
+    const IRIndex *index = ir_index(ir);
     char *prefix, *bare = class_name_of_type(name);
     int64_t found = -1;
     size_t i;
@@ -125,10 +116,10 @@ static int64_t find_class_depth(const IR *ir, const char *name, const char *scop
         str_init(&q);
         if (*prefix) { str_put(&q, prefix); str_put(&q, "::"); }
         str_put(&q, bare);
-        for (i = 0; i < ir->node_count; ++i) {
-            const IRNode *n = &ir->nodes[i];
+        for (i = 0; i < index->type_n; ++i) {
+            const IRNode *n = &ir->nodes[index->types[i]];
             if (!n->qualified || strcmp(n->qualified, q.data)) continue;
-            if (is_class_kind(n->kind) && !(n->flags & NF_FORWARD_DECL)) { found = (int64_t)i; matches++; }
+            if (is_class_kind(n->kind) && !(n->flags & NF_FORWARD_DECL)) { found = index->types[i]; matches++; }
             else if ((n->kind == N_USING_DECL || n->kind == N_TYPEDEF) && n->type && *n->type && strcmp(n->type, name)) {
                 /* alias */
                 char *alias_scope = parent_scope(n->qualified);
@@ -150,10 +141,10 @@ static int64_t find_class_depth(const IR *ir, const char *name, const char *scop
        accept a unique suffix match. */
     {
         int matches = 0;
-        for (i = 0; i < ir->node_count; ++i) {
-            const IRNode *n = &ir->nodes[i];
+        for (i = 0; i < index->type_n; ++i) {
+            const IRNode *n = &ir->nodes[index->types[i]];
             if (!is_class_kind(n->kind) || (n->flags & NF_FORWARD_DECL) || !n->qualified || !has_scope_suffix(n->qualified, bare)) continue;
-            found = (int64_t)i;
+            found = index->types[i];
             matches++;
         }
         if (matches != 1) found = -1;
@@ -534,10 +525,11 @@ int variable_is_visible(const IR *ir, size_t tok, const char *name) {
 /* ------------------------------------------------------------------------- */
 
 static int function_result(const IR *ir, const char *qname, TypeRef *out) {
+    const IRIndex *index = ir_index(ir);
     size_t i;
     const IRNode *found = NULL;
-    for (i = 0; i < ir->node_count; ++i) {
-        const IRNode *n = &ir->nodes[i];
+    for (i = 0; i < index->callable_n; ++i) {
+        const IRNode *n = &ir->nodes[index->callables[i]];
         if ((n->kind != N_FUNCTION && n->kind != N_METHOD) || !n->qualified || !n->return_type || !has_scope_suffix(n->qualified, qname)) continue;
         if (found && strcmp(found->return_type, n->return_type)) return 0;
         found = n;

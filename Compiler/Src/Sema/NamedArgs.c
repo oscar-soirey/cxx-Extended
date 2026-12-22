@@ -159,8 +159,8 @@ char *param_default_text(const IR *ir, const IRNode *fn, size_t index) {
     if (d || is_class_kind(fn->kind)) return d;
     /* Defaults usually live on the declaration in the header, not on the
        definition. */
-    for (i = 0; i < ir->node_count; ++i) {
-        const IRNode *other = &ir->nodes[i];
+    for (i = 0; i < ir_index(ir)->callable_n; ++i) {
+        const IRNode *other = &ir->nodes[ir_index(ir)->callables[i]];
         if (other == fn || !is_callable_decl_kind(other->kind) || !other->qualified || !fn->qualified) continue;
         if (strcmp(other->qualified, fn->qualified) != 0 || function_param_count(ir, other) != count) continue;
         if ((d = own_default(ir, param_at(ir, other, index))) != NULL) return d;
@@ -231,8 +231,10 @@ static int is_plain_assignment(const IR *ir, const IRNode *call, int64_t cls) {
     for (c = call->first_child; c >= 0; c = ir->nodes[c].next_sibling) {
         const IRNode *arg = &ir->nodes[c];
         if (arg->kind != N_NAMED_ARG) continue;
-        for (i = 0; i < ir->node_count; ++i)
-            if (callee_matches(ir, call, &ir->nodes[i], cls) && function_param_by_name(ir, &ir->nodes[i], arg->name, NULL) >= 0) return 0;
+        for (i = 0; i < ir_index(ir)->callable_n; ++i) {
+            const IRNode *fn = &ir->nodes[ir_index(ir)->callables[i]];
+            if (callee_matches(ir, call, fn, cls) && function_param_by_name(ir, fn, arg->name, NULL) >= 0) return 0;
+        }
         if (!variable_is_visible(ir, (size_t)call->first_tok, arg->name)) return 0;
     }
     return 1;
@@ -246,8 +248,8 @@ int plan_named_call(const IR *ir, const IRNode *call, NamedCallPlan *plan, Str *
     memset(plan, 0, sizeof(*plan));
     plan->fn = -1;
     str_init(&first_why);
-    for (i = 0; i < ir->node_count; ++i) {
-        const IRNode *fn = &ir->nodes[i];
+    for (i = 0; i < ir_index(ir)->callable_n; ++i) {
+        const IRNode *fn = &ir->nodes[ir_index(ir)->callables[i]];
         if (!callee_matches(ir, call, fn, cls)) continue;
         candidates++;
         if (try_candidate(ir, call, fn, plan, candidates == 1 ? &first_why : NULL)) { str_free(&first_why); return 1; }
