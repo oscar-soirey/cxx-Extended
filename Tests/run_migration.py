@@ -58,6 +58,8 @@ def run(command, cwd):
 
 def check(cxxe, step, with_cmake, root):
     for name, text in FILES.items():
+        if name == "src/string.h" and with_cmake and os.name == "nt":
+            continue  # Visual C++ has no -iquote: see _cxxe_quote_directories
         path = root / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text.replace("@CMAKE@", (cxxe.parent / "CMake").as_posix()), encoding="utf-8")
