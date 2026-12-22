@@ -6,7 +6,8 @@
 
 **C++Extended** is C++ with a few things it lacks: named arguments, properties,
 decorators, `defer`, pattern matching, null-safe access, string interpolation,
-reflection, JSON serialization.
+reflection, JSON serialization, simple multithreading, and memory-safe code where you
+ask for it.
 
 Its compiler, `cxxe`, translates `.cppe` files to standard C++17, which any C++
 compiler then builds. It is a superset: all your C++ code remains valid, and
@@ -82,8 +83,13 @@ With CMake, including Visual C++:
 ```cmake
 list(APPEND CMAKE_MODULE_PATH "/path/to/cxxe/CMake")
 include(CXXE)
-cxxe_add_executable(game src/main.cppe src/util.cpp INCLUDE_DIRS include)
+add_executable(game src/main.cppe src/util.cpp)
+cxxe_enable(game)
 ```
+
+To convert an existing project, one file at a time, follow
+[Migrating a C++ project](docs/migration.md): `cxxe migrate src/player.cpp` does the
+work.
 
 The [VS Code extension](Tools/Extensions/Vscode/Source) gives highlighting,
 errors while typing, completion and navigation.
@@ -99,13 +105,15 @@ errors while typing, completion and navigation.
 | [dynamic](docs/features.md#dynamic) | `dynamic value = 42; value = "text";` |
 | [match](docs/features.md#match) | on types, values, ranges, with guards; statement or expression |
 | [Null safety](docs/features.md#null-safety) | `player?->weapon?->damage ?? 5` |
+| [Safe code](docs/features.md#safe-code) | `safe` functions, classes and blocks: borrow checking and verified accesses, only where you want them |
+| [Tasks](docs/features.md#tasks) | `spawn f(x)`, `parallel for`, `parallel { }`, `lock (mutex) { }` |
 | [Custom decorators](docs/features.md#custom-decorators) | `@retry<NetworkError>(3)` |
 | [Reflection](docs/features.md#reflection) | `@register`, `@exposed`: objects and members by name |
 | [Enums](docs/features.md#enums) | `stde::enum_to_string(Color::Red)` |
 | [Serialization](docs/features.md#serialization) | `@serializable`, `stde::to_json(config)` |
 | [Lifecycle decorators](docs/features.md#lifecycle-decorators) | `@deprecated`, `@since`, `@experimental` |
 | [Headers](docs/features.md#headers) | `.hppe` files with all of this |
-| [Standard library](docs/stdlib.md) | `<json>`, `<text>`, `<file>`, `<event>`, `<ioutput>`, `<dynamic_list>`, `<stopwatch>` |
+| [Standard library](docs/stdlib.md) | `<json>`, `<text>`, `<file>`, `<task>`, `<channel>`, `<guarded>`, `<event>`, `<ioutput>`, `<dynamic_list>`, `<stopwatch>` |
 
 Signals (`signal:`), described in earlier versions of this page, were
 abandoned: a property with an [`<event>`](docs/stdlib.md#event) does the same.
@@ -113,6 +121,8 @@ abandoned: a property with an [`<event>`](docs/stdlib.md#event) does the same.
 ## Documentation
 
 - [Language reference](docs/features.md)
+- [Specification](docs/specification.md): the exact behaviour of each construct
+- [Migrating a C++ project](docs/migration.md)
 - [Standard library](docs/stdlib.md)
 - [Installation, command line, CMake](docs/cli.md)
 - [Examples](Examples)
@@ -128,5 +138,7 @@ Copy `skills/cxx-extended` to the skills folder of your assistant
 - `f(x = 1)` is a named argument when `f` has a parameter called `x`. To assign
   a variable `x` there, write `f((x = 1))`. This is the only known case where
   valid C++ changes meaning.
+- `safe` finds many memory errors but is not a proof like the one of Rust: see
+  [what it covers](docs/features.md#safe-code).
 - Macro definitions are not translated, and `#if` is not evaluated.
 - Class templates cannot be registered for reflection.
