@@ -19,6 +19,8 @@
 #define MAKE_DIR(path) mkdir((path), 0777)
 #endif
 
+/* The content is followed by a zero that is not counted, so that it can be
+   used as a string. */
 uint8_t *read_bytes(const char *path, size_t *size_out) {
     FILE *f = fopen(path, "rb");
     long end;
@@ -49,6 +51,7 @@ void write_bytes(const char *path, const void *data, size_t n) {
     if (fclose(f) != 0) die("cannot close '%s'", path);
 }
 
+/* Creates each parent in turn: a/, a/b/, a/b/c. */
 int make_directories(const char *path) {
     char *tmp = xstrdup0(path), *p;
     int ok = *path != 0;
