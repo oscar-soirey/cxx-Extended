@@ -1108,7 +1108,7 @@ constexpr void check_index(const I& index, std::size_t size, const char* file, i
 /// container[index]. Containers with a size are checked; maps and other
 /// classes keep their own behaviour.
 template <class C, class I>
-constexpr decltype(auto) at(C&& container, I&& index, const char* file, int line) {
+constexpr decltype(auto) checked_element(C&& container, I&& index, const char* file, int line) {
     using T = remove_cvref_t<C>;
     using Index = remove_cvref_t<I>;
     if constexpr (std::is_array_v<T>) check_index(+index, std::extent_v<T>, file, line);
@@ -1118,6 +1118,20 @@ constexpr decltype(auto) at(C&& container, I&& index, const char* file, int line
     else if constexpr (has_size<T>::value && !has_key<T>::value && (std::is_integral_v<Index> || (std::is_enum_v<Index> && std::is_convertible_v<Index, int>)))
         check_index(+index, container.size(), file, line);
     return std::forward<C>(container)[std::forward<I>(index)];
+}
+
+template <class I>
+inline constexpr bool is_number_v = std::is_arithmetic_v<remove_cvref_t<I>> || std::is_enum_v<remove_cvref_t<I>>;
+
+/// A number is taken by value: with a reference, g++ believes that the element
+/// returned may refer to it (-Wdangling-reference).
+template <class C, class I, std::enable_if_t<is_number_v<I>, int> = 0>
+constexpr decltype(auto) at(C&& container, I index, const char* file, int line) {
+    return detail::checked_element(std::forward<C>(container), index, file, line);
+}
+template <class C, class I, std::enable_if_t<!is_number_v<I>, int> = 0>
+constexpr decltype(auto) at(C&& container, I&& index, const char* file, int line) {
+    return detail::checked_element(std::forward<C>(container), std::forward<I>(index), file, line);
 }
 
 /// Pointer about to be dereferenced.
