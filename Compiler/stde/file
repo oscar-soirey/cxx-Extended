@@ -1,0 +1,66 @@
+// <file> - whole files in one call. Errors throw std::runtime_error with the
+// path and the reason.
+
+#ifndef CXXE_STDE_FILE
+#define CXXE_STDE_FILE
+
+#include <cerrno>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace stde {
+
+namespace detail {
+[[noreturn]] inline void file_error(const char* action, const std::filesystem::path& path) {
+    throw std::runtime_error(std::string("CXXE: cannot ") + action + " '" + path.string() + "'" + (errno ? std::string(": ") + std::strerror(errno) : std::string()));
+}
+inline void write_file(const std::filesystem::path& path, std::string_view text, std::ios::openmode mode) {
+    errno = 0;
+    std::ofstream out(path, mode | std::ios::binary);
+    if (!out) file_error("open", path);
+    out.write(text.data(), static_cast<std::streamsize>(text.size()));
+    out.close();
+    if (!out) file_error("write", path);
+}
+} // namespace detail
+
+inline std::optional<std::string> try_read_text(const std::filesystem::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) return std::nullopt;
+    std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    if (in.bad()) return std::nullopt;
+    return text;
+}
+/// Content of the file, byte for byte.
+inline std::string read_text(const std::filesystem::path& path) {
+    errno = 0;
+    auto text = try_read_text(path);
+    if (!text) detail::file_error("read", path);
+    return std::move(*text);
+}
+/// Lines without their "\n" or "\r\n".
+inline std::vector<std::string> read_lines(const std::filesystem::path& path) {
+    errno = 0;
+    std::ifstream in(path, std::ios::binary);
+    if (!in) detail::file_error("read", path);
+    std::vector<std::string> out;
+    for (std::string line; std::getline(in, line);) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        out.push_back(line);
+    }
+    return out;
+}
+/// Creates or replaces the file.
+inline void write_text(const std::filesystem::path& path, std::string_view text) { detail::write_file(path, text, std::ios::trunc); }
+inline void append_text(const std::filesystem::path& path, std::string_view text) { detail::write_file(path, text, std::ios::app); }
+
+} // namespace stde
+
+#endif // CXXE_STDE_FILE

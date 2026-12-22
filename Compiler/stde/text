@@ -1,0 +1,135 @@
+// <text> - everyday operations on strings.
+
+#ifndef CXXE_STDE_TEXT
+#define CXXE_STDE_TEXT
+
+#include <optional>
+#include <sstream>
+#include <string>
+#include <string_view>
+#include <type_traits>
+#include <vector>
+
+namespace stde {
+
+namespace detail {
+inline constexpr std::string_view blanks = " \t\r\n\v\f";
+}
+
+inline std::string_view trim_start(std::string_view s, std::string_view chars = detail::blanks) {
+    const auto a = s.find_first_not_of(chars);
+    return a == std::string_view::npos ? std::string_view() : s.substr(a);
+}
+inline std::string_view trim_end(std::string_view s, std::string_view chars = detail::blanks) {
+    return s.substr(0, s.find_last_not_of(chars) + 1);
+}
+/// Text without leading and trailing blanks (or `chars`). A view of s.
+inline std::string_view trim(std::string_view s, std::string_view chars = detail::blanks) { return trim_end(trim_start(s, chars), chars); }
+
+inline bool starts_with(std::string_view s, std::string_view prefix) { return s.substr(0, prefix.size()) == prefix; }
+inline bool ends_with(std::string_view s, std::string_view suffix) { return s.size() >= suffix.size() && s.substr(s.size() - suffix.size()) == suffix; }
+inline bool contains(std::string_view s, std::string_view part) { return s.find(part) != std::string_view::npos; }
+
+/// Pieces between separators, empty ones included: "a,,b" gives 3 pieces.
+inline std::vector<std::string> split(std::string_view s, std::string_view separator) {
+    std::vector<std::string> out;
+    if (separator.empty()) {
+        for (const char c : s) out.emplace_back(1, c);
+        return out;
+    }
+    for (;;) {
+        const auto at = s.find(separator);
+        out.emplace_back(s.substr(0, at));
+        if (at == std::string_view::npos) return out;
+        s.remove_prefix(at + separator.size());
+    }
+}
+
+/// Words separated by any amount of blanks.
+inline std::vector<std::string> split_words(std::string_view s) {
+    std::vector<std::string> out;
+    for (s = trim_start(s); !s.empty(); s = trim_start(s)) {
+        const auto end = s.find_first_of(detail::blanks);
+        out.emplace_back(s.substr(0, end));
+        s.remove_prefix(end == std::string_view::npos ? s.size() : end);
+    }
+    return out;
+}
+
+/// Lines without their "\n" or "\r\n"; no empty last line.
+inline std::vector<std::string> split_lines(std::string_view s) {
+    std::vector<std::string> out;
+    while (!s.empty()) {
+        const auto end = s.find('\n');
+        std::string_view line = s.substr(0, end);
+        if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
+        out.emplace_back(line);
+        if (end == std::string_view::npos) break;
+        s.remove_prefix(end + 1);
+    }
+    return out;
+}
+
+/// Elements of any range that std::ostream can print, separated.
+template <class Range>
+std::string join(const Range& items, std::string_view separator) {
+    std::ostringstream out;
+    bool first = true;
+    for (const auto& item : items) {
+        if (!first) out << separator;
+        first = false;
+        out << item;
+    }
+    return out.str();
+}
+
+inline std::string replace_all(std::string_view s, std::string_view from, std::string_view to) {
+    std::string out;
+    if (from.empty()) return std::string(s);
+    for (;;) {
+        const auto at = s.find(from);
+        out += s.substr(0, at);
+        if (at == std::string_view::npos) return out;
+        out += to;
+        s.remove_prefix(at + from.size());
+    }
+}
+
+/// ASCII letters only.
+inline std::string to_lower(std::string_view s) {
+    std::string out(s);
+    for (char& c : out) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    return out;
+}
+inline std::string to_upper(std::string_view s) {
+    std::string out(s);
+    for (char& c : out) if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
+    return out;
+}
+
+inline std::string repeat(std::string_view s, std::size_t times) {
+    std::string out;
+    out.reserve(s.size() * times);
+    while (times--) out += s;
+    return out;
+}
+
+/// Number written in the whole text, blanks around it allowed; nothing when
+/// it is not one or does not fit: stde::parse<int>("42") ?? 0.
+template <class T>
+std::optional<T> parse(std::string_view s) {
+    static_assert(std::is_arithmetic_v<T> && !std::is_same_v<T, bool> && !std::is_same_v<T, char>, "stde::parse needs a number type");
+    const std::string text(trim(s));
+    if (text.empty() || (std::is_unsigned_v<T> && text[0] == '-')) return std::nullopt;
+    std::istringstream in(text);
+    in.imbue(std::locale::classic());
+    // read one-byte integers as numbers, not as characters
+    std::conditional_t<std::is_integral_v<T> && sizeof(T) == 1, int, T> value{};
+    if (!(in >> value) || in.peek() != std::istringstream::traits_type::eof()) return std::nullopt;
+    if (static_cast<decltype(value)>(static_cast<T>(value)) != value) return std::nullopt;
+    return static_cast<T>(value);
+}
+
+} // namespace stde
+
+#endif // CXXE_STDE_TEXT

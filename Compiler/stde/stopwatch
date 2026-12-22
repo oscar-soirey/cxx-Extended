@@ -1,0 +1,38 @@
+// <stopwatch> - measures elapsed time.
+
+#ifndef CXXE_STDE_STOPWATCH
+#define CXXE_STDE_STOPWATCH
+
+#include <chrono>
+#include <utility>
+
+namespace stde {
+
+/// Runs from its construction.
+class Stopwatch {
+    using Clock = std::chrono::steady_clock;
+    Clock::time_point start_ = Clock::now();
+
+public:
+    double seconds() const { return std::chrono::duration<double>(Clock::now() - start_).count(); }
+    double milliseconds() const { return seconds() * 1000; }
+    /// Restarts from zero and returns the seconds elapsed until now.
+    double restart() {
+        const auto now = Clock::now();
+        const double elapsed = std::chrono::duration<double>(now - start_).count();
+        start_ = now;
+        return elapsed;
+    }
+};
+
+/// Seconds taken by f().
+template <class F>
+double measure(F&& f) {
+    const Stopwatch watch;
+    std::forward<F>(f)();
+    return watch.seconds();
+}
+
+} // namespace stde
+
+#endif // CXXE_STDE_STOPWATCH

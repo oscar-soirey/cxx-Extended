@@ -1,0 +1,239 @@
+// <ioutput> - redirects everything a program prints.
+//
+//   class Console : public stde::IOutput {
+//       void write(std::string_view text) override { editor.append(text); }
+//   };
+//
+//   Console console;
+//   stde::OutputRedirection redirection(console);   // until the end of the scope
+//   printf("a"); std::cout << "b"; std::puts("c");  // all received by console
+//
+// The redirection works on the file descriptor of the process, so it also
+// covers std::print, C libraries and child processes.
+
+#ifndef CXXE_STDE_IOUTPUT
+#define CXXE_STDE_IOUTPUT
+
+#include <condition_variable>
+#include <cstdio>
+#include <functional>
+#include <iostream>
+#include <mutex>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <utility>
+#include <vector>
+
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#else
+#include <cerrno>
+#include <unistd.h>
+#endif
+
+namespace stde {
+
+/// Destination of redirected output.
+class IOutput {
+public:
+    virtual ~IOutput() = default;
+    /// Receives printed text, in order but split arbitrarily. Called from the
+    /// thread of the redirection: protect data shared with other threads, or
+    /// read it after OutputRedirection::flush(). Must not print to the
+    /// redirected stream itself (use OutputRedirection::original()).
+    virtual void write(std::string_view text) = 0;
+    /// Called when the program flushes the redirection and when it ends.
+    virtual void flush() {}
+};
+
+/// Keeps the text in memory.
+class StringOutput : public IOutput {
+    mutable std::mutex mutex_;
+    std::string text_;
+
+public:
+    void write(std::string_view text) override {
+        std::lock_guard<std::mutex> lock(mutex_);
+        text_ += text;
+    }
+    std::string str() const {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return text_;
+    }
+    void clear() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        text_.clear();
+    }
+};
+
+/// Writes to a file.
+class FileOutput : public IOutput {
+    std::FILE* file_;
+
+public:
+    explicit FileOutput(const std::string& path, bool append = false) : file_(std::fopen(path.c_str(), append ? "ab" : "wb")) {
+        if (!file_) throw std::runtime_error("CXXE: cannot open '" + path + "'");
+    }
+    FileOutput(const FileOutput&) = delete;
+    FileOutput& operator=(const FileOutput&) = delete;
+    ~FileOutput() override { std::fclose(file_); }
+    void write(std::string_view text) override { std::fwrite(text.data(), 1, text.size(), file_); }
+    void flush() override { std::fflush(file_); }
+};
+
+/// Calls a function with each piece of text.
+class CallbackOutput : public IOutput {
+    std::function<void(std::string_view)> callback_;
+
+public:
+    explicit CallbackOutput(std::function<void(std::string_view)> callback) : callback_(std::move(callback)) {}
+    void write(std::string_view text) override { callback_(text); }
+};
+
+/// Sends the text to several destinations.
+class TeeOutput : public IOutput {
+    std::vector<IOutput*> outputs_;
+
+public:
+    TeeOutput(std::initializer_list<IOutput*> outputs) : outputs_(outputs) {}
+    void write(std::string_view text) override { for (auto* output : outputs_) output->write(text); }
+    void flush() override { for (auto* output : outputs_) output->flush(); }
+};
+
+enum class OutputStream { Out, Err };
+
+/// Sends stdout (or stderr) to an IOutput until it is destroyed. Redirections
+/// of the same stream can be nested; destroy them in reverse order.
+class OutputRedirection {
+#ifdef _WIN32
+    static int fd_of(std::FILE* f) { return _fileno(f); }
+    static int fd_dup(int fd) { return _dup(fd); }
+    static int fd_dup2(int from, int to) { return _dup2(from, to); }
+    static int fd_close(int fd) { return _close(fd); }
+    static int fd_pipe(int* fds) { return _pipe(fds, 65536, _O_BINARY | _O_NOINHERIT); }
+    static long fd_read(int fd, char* data, std::size_t size) { return _read(fd, data, static_cast<unsigned>(size)); }
+    static long fd_write(int fd, const char* data, std::size_t size) { return _write(fd, data, static_cast<unsigned>(size)); }
+#else
+    static int fd_of(std::FILE* f) { return fileno(f); }
+    static int fd_dup(int fd) { return dup(fd); }
+    static int fd_dup2(int from, int to) { return dup2(from, to); }
+    static int fd_close(int fd) { return ::close(fd); }
+    static int fd_pipe(int* fds) { return ::pipe(fds); }
+    static long fd_read(int fd, char* data, std::size_t size) {
+        long n;
+        do n = static_cast<long>(::read(fd, data, size)); while (n < 0 && errno == EINTR);
+        return n;
+    }
+    static long fd_write(int fd, const char* data, std::size_t size) { return static_cast<long>(::write(fd, data, size)); }
+#endif
+    // Written into the pipe by flush(): when the reader meets it, everything
+    // printed before has been delivered.
+    static constexpr std::string_view marker{"\0\x1b" "cxxe-sync\x1b\0", 13};
+
+    IOutput& output_;
+    std::FILE* file_;
+    int saved_ = -1;
+    int read_end_ = -1;
+    std::FILE* original_ = nullptr;
+    std::mutex mutex_;
+    std::condition_variable delivered_;
+    unsigned long requested_ = 0, reached_ = 0;
+    std::thread reader_;
+
+    void sync_streams() {
+        if (file_ == stdout) std::cout.flush(); else { std::cerr.flush(); std::clog.flush(); }
+        std::fflush(file_);
+    }
+
+    void read_loop() {
+        std::string pending;
+        char buffer[4096];
+        for (;;) {
+            const long n = fd_read(read_end_, buffer, sizeof buffer);
+            if (n <= 0) break;
+            pending.append(buffer, static_cast<std::size_t>(n));
+            for (;;) {
+                const std::size_t at = pending.find(marker.data(), 0, marker.size());
+                if (at == std::string::npos) break;
+                if (at) output_.write(std::string_view(pending).substr(0, at));
+                pending.erase(0, at + marker.size());
+                output_.flush();
+                std::lock_guard<std::mutex> lock(mutex_);
+                ++reached_;
+                delivered_.notify_all();
+            }
+            // keep the start of a marker that is not complete yet
+            std::size_t keep = pending.size() < marker.size() ? pending.size() : marker.size() - 1;
+            while (keep && std::string_view(pending).substr(pending.size() - keep) != marker.substr(0, keep)) --keep;
+            if (pending.size() > keep) {
+                output_.write(std::string_view(pending).substr(0, pending.size() - keep));
+                pending.erase(0, pending.size() - keep);
+            }
+        }
+        if (!pending.empty()) output_.write(pending);
+        output_.flush();
+    }
+
+public:
+    explicit OutputRedirection(IOutput& output, OutputStream stream = OutputStream::Out)
+        : output_(output), file_(stream == OutputStream::Out ? stdout : stderr) {
+        int fds[2];
+        sync_streams();
+        saved_ = fd_dup(fd_of(file_));
+        if (saved_ < 0 || fd_pipe(fds) != 0) throw std::runtime_error("CXXE: cannot redirect the output");
+        fd_dup2(fds[1], fd_of(file_));
+        fd_close(fds[1]);
+        read_end_ = fds[0];
+        reader_ = std::thread([this] { read_loop(); });
+    }
+    OutputRedirection(const OutputRedirection&) = delete;
+    OutputRedirection& operator=(const OutputRedirection&) = delete;
+
+    ~OutputRedirection() {
+        sync_streams();
+        fd_dup2(saved_, fd_of(file_)); // closes the pipe: the reader ends
+        reader_.join();
+        fd_close(read_end_);
+        if (original_) std::fclose(original_); else fd_close(saved_);
+    }
+
+    /// Waits until everything printed so far has been given to the IOutput.
+    void flush() {
+        sync_streams();
+        std::unique_lock<std::mutex> lock(mutex_);
+        const unsigned long target = ++requested_;
+        if (fd_write(fd_of(file_), marker.data(), marker.size()) != static_cast<long>(marker.size())) return;
+        delivered_.wait(lock, [&] { return reached_ >= target; });
+    }
+
+    /// The stream as it was before the redirection, e.g. to print a copy.
+    std::FILE* original() {
+        if (!original_) {
+#ifdef _WIN32
+            original_ = _fdopen(saved_, "w");
+#else
+            original_ = fdopen(saved_, "w");
+#endif
+            if (original_) std::setvbuf(original_, nullptr, _IONBF, 0);
+        }
+        return original_;
+    }
+};
+
+/// Everything f() prints on stdout.
+template <class F>
+std::string capture_output(F&& f) {
+    StringOutput output;
+    {
+        OutputRedirection redirection(output);
+        std::forward<F>(f)();
+    }
+    return output.str();
+}
+
+} // namespace stde
+
+#endif // CXXE_STDE_IOUTPUT

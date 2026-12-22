@@ -1,0 +1,84 @@
+// <event> - calls subscribed functions when something happens.
+//
+//   stde::Event<int> on_score;
+//   auto connection = on_score.subscribe([](int score) { ... });
+//   on_score(42);            // calls every subscriber
+//   connection.disconnect(); // also done when connection is destroyed
+//
+// With a property: set { score = value; on_score(score); }
+
+#ifndef CXXE_STDE_EVENT
+#define CXXE_STDE_EVENT
+
+#include <functional>
+#include <map>
+#include <memory>
+#include <utility>
+#include <vector>
+
+namespace stde {
+
+/// Subscription to an Event. Ends when it is destroyed, unless detach() was
+/// called. It may outlive the event.
+class Connection {
+    std::function<void()> disconnect_;
+
+public:
+    Connection() = default;
+    explicit Connection(std::function<void()> disconnect) : disconnect_(std::move(disconnect)) {}
+    Connection(Connection&& other) noexcept : disconnect_(std::exchange(other.disconnect_, nullptr)) {}
+    Connection& operator=(Connection&& other) noexcept {
+        if (this != &other) {
+            disconnect();
+            disconnect_ = std::exchange(other.disconnect_, nullptr);
+        }
+        return *this;
+    }
+    ~Connection() { disconnect(); }
+
+    bool connected() const noexcept { return static_cast<bool>(disconnect_); }
+    void disconnect() { if (auto f = std::exchange(disconnect_, nullptr)) f(); }
+    /// Keeps the subscription for the life of the event.
+    void detach() noexcept { disconnect_ = nullptr; }
+};
+
+template <class... Args>
+class Event {
+    struct State {
+        std::map<unsigned long, std::function<void(Args...)>> subscribers;
+        unsigned long next = 0;
+    };
+    std::shared_ptr<State> state_ = std::make_shared<State>();
+
+public:
+    Event() = default;
+    /// A copied object starts without subscribers: they subscribed to the
+    /// original.
+    Event(const Event&) {}
+    Event& operator=(const Event&) { return *this; }
+
+    [[nodiscard]] Connection subscribe(std::function<void(Args...)> f) {
+        const unsigned long id = state_->next++;
+        state_->subscribers.emplace(id, std::move(f));
+        return Connection([state = std::weak_ptr<State>(state_), id] { if (auto s = state.lock()) s->subscribers.erase(id); });
+    }
+    /// Calls the subscribers in subscription order. They may subscribe,
+    /// disconnect, or destroy the event meanwhile.
+    void operator()(Args... args) const {
+        const auto state = state_;
+        std::vector<unsigned long> ids;
+        for (const auto& entry : state->subscribers) ids.push_back(entry.first);
+        for (const auto id : ids) {
+            const auto it = state->subscribers.find(id);
+            if (it == state->subscribers.end()) continue;
+            const auto f = it->second;
+            f(args...);
+        }
+    }
+    std::size_t size() const noexcept { return state_->subscribers.size(); }
+    void clear() noexcept { state_->subscribers.clear(); }
+};
+
+} // namespace stde
+
+#endif // CXXE_STDE_EVENT
