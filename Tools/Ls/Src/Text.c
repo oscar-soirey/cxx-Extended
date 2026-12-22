@@ -8,6 +8,7 @@
 #include "Core/Memory.h"
 #include "Core/StrBuf.h"
 
+/* Offset of each line, to convert positions quickly. */
 void linemap_build(LineMap *m, const char *text, size_t len) {
     size_t i, cap = 64;
     m->text = text;
@@ -42,6 +43,7 @@ static size_t utf8_len(unsigned char c) {
     return 1;
 }
 
+/* The protocol counts columns in UTF-16 units, the compiler in bytes. */
 size_t linemap_offset(const LineMap *m, long line, long character) {
     size_t off, end;
     long units = 0;
@@ -89,6 +91,7 @@ static int hexval(int c) {
     return -1;
 }
 
+/* file:///C%3A/a.cppe -> C:/a.cppe */
 char *uri_to_path(const char *uri) {
     Str s;
     const char *p = uri;
@@ -114,6 +117,7 @@ char *uri_to_path(const char *uri) {
     return str_take(&s);
 }
 
+/* The reverse, with the special characters escaped. */
 char *path_to_uri(const char *path) {
     Str s;
     const unsigned char *p = (const unsigned char *)path;
