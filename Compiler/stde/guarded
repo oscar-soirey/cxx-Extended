@@ -1,0 +1,61 @@
+// <guarded> - data shared between threads, reachable only while it is locked.
+//
+//   stde::Guarded<std::vector<int>> list;
+//   list.lock()->push_back(1);                      // locked for the statement
+//   { auto items = list.lock(); items->clear(); }   // locked until the end of the scope
+//   int n = list.with([](auto& items) { return items.size(); });
+
+#ifndef CXXE_STDE_GUARDED
+#define CXXE_STDE_GUARDED
+
+#include <mutex>
+#include <optional>
+#include <type_traits>
+#include <utility>
+
+namespace stde {
+
+template <class T>
+class Guarded {
+    template <class U>
+    class Access {
+        std::unique_lock<std::mutex> lock_;
+        U* value_;
+
+    public:
+        Access(std::unique_lock<std::mutex> lock, U& value) : lock_(std::move(lock)), value_(&value) {}
+        U* operator->() const { return value_; }
+        U& operator*() const { return *value_; }
+    };
+
+    mutable std::mutex mutex_;
+    T value_;
+
+public:
+    Guarded() : value_() {}
+    template <class First, class... Rest, class = std::enable_if_t<!std::is_same_v<std::decay_t<First>, Guarded>>>
+    explicit Guarded(First&& first, Rest&&... rest) : value_(std::forward<First>(first), std::forward<Rest>(rest)...) {}
+    Guarded(const Guarded&) = delete;
+    Guarded& operator=(const Guarded&) = delete;
+
+    /// Waits for the lock. The data stays locked while the result exists.
+    [[nodiscard]] Access<T> lock() { return Access<T>(std::unique_lock<std::mutex>(mutex_), value_); }
+    [[nodiscard]] Access<const T> lock() const { return Access<const T>(std::unique_lock<std::mutex>(mutex_), value_); }
+    /// Nothing when another thread holds the lock.
+    [[nodiscard]] std::optional<Access<T>> try_lock() {
+        std::unique_lock<std::mutex> lock(mutex_, std::try_to_lock);
+        if (!lock) return std::nullopt;
+        return Access<T>(std::move(lock), value_);
+    }
+    /// Calls f(data) while the data is locked and returns its result, which
+    /// cannot be a reference to the data.
+    template <class F>
+    auto with(F&& f) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return std::forward<F>(f)(value_);
+    }
+};
+
+} // namespace stde
+
+#endif // CXXE_STDE_GUARDED

@@ -1,0 +1,29 @@
+// <guarded>
+#include "check.hpp"
+#include <guarded>
+#include <string>
+#include <thread>
+#include <vector>
+
+safe int count_from_threads() {
+    stde::Guarded<std::vector<int>> list;
+    std::vector<std::thread> threads;
+    for (int t = 0; t < 4; ++t) threads.emplace_back([&list] { for (int i = 0; i < 1000; ++i) list.lock()->push_back(i); });
+    for (auto& thread : threads) thread.join();
+    return (int)list.lock()->size();
+}
+
+int main() {
+    CHECK(count_from_threads() == 4000);
+    stde::Guarded<std::string> text("ab");
+    {
+        auto access = text.lock();
+        *access += "c";
+        CHECK(!text.try_lock());
+    }
+    CHECK((*text.try_lock())->size() == 3);
+    CHECK(text.with([](std::string& s) { s += "d"; return s; }) == "abcd");
+    const stde::Guarded<int> constant(4);
+    CHECK(*constant.lock() == 4);
+    return 0;
+}
