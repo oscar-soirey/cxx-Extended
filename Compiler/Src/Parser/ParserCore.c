@@ -62,7 +62,7 @@ char *token_range_text(Parser *p, size_t a, size_t b) {
     if (b < a) return xstrdup0("");
     if (b >= p->ir->tokens.n) b = p->ir->tokens.n - 1;
     for (i = a; i <= b; ++i) {
-        str_put(&s, p->ir->tokens.v[i].trivia);
+        if (i > a) str_put(&s, p->ir->tokens.v[i].trivia); /* not the comment above a declaration */
         str_put(&s, p->ir->tokens.v[i].text);
     }
     return str_take(&s);
