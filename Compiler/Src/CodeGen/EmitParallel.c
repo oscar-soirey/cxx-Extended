@@ -85,6 +85,8 @@ static void emit_detached_call(Emit *e, size_t a, size_t b, Str *values, unsigne
     put(e, ")");
 }
 
+/* stde::spawn(lambda, arguments...). In a parallel block, the task is given
+   to the group of the block. */
 void emit_spawn(Emit *e, const IRNode *node) {
     const TokenVec *tv = &e->ir->tokens;
     size_t a = (size_t)node->tok_a, b = (size_t)node->tok_b;
@@ -128,6 +130,8 @@ void emit_spawn(Emit *e, const IRNode *node) {
 /* parallel                                                                   */
 /* ------------------------------------------------------------------------- */
 
+/* The group is named after the first token of the block, so that the spawns
+   inside, which know the node, can find it. */
 void emit_parallel(Emit *e, const IRNode *node) {
     size_t a = (size_t)node->tok_a, b = (size_t)node->tok_b;
     unsigned id = (unsigned)node->first_tok; /* known by the spawns inside */
@@ -166,6 +170,8 @@ static int put_step(Emit *e, size_t a, size_t b, const char *name) {
     return 0;
 }
 
+/* Body of the loop written by emit_counted_loop or emit_range_loop, and the
+   end of what they opened. */
 static void emit_loop_body(Emit *e, size_t a, size_t b) {
     put_trivia(e, a);
     emit_range(e, a, b);
@@ -215,6 +221,8 @@ static void emit_range_loop(Emit *e, size_t open, size_t colon, size_t close) {
     put(e, " = *cxxe_it; ");
 }
 
+/* Each thread receives a part of the turns, cxxe_k to cxxe_end, and runs
+   them in an ordinary loop: `continue` works as usual. */
 void emit_parallel_for(Emit *e, const IRNode *node) {
     const TokenVec *tv = &e->ir->tokens;
     size_t open = (size_t)node->first_tok + 2, close = (size_t)node->tok_a - 1, i;
@@ -233,6 +241,7 @@ void emit_parallel_for(Emit *e, const IRNode *node) {
 /* lock                                                                       */
 /* ------------------------------------------------------------------------- */
 
+/* One std::scoped_lock for all the mutexes, in a block of its own. */
 void emit_lock(Emit *e, const IRNode *node) {
     size_t open = (size_t)node->first_tok + 1;
     e->needs_runtime = 1; /* <mutex> */
