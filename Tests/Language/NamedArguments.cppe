@@ -34,6 +34,11 @@ int next_value() { return ++counter; }
 int with_default(int a = sub(b=1, a=3)) { return a; }
 int global_value = sub(b=2, a=9);
 
+/* C structures, named by a typedef */
+typedef struct { int x, y; } Dot;
+typedef struct Labelled { int x, y; } Tagged, *TaggedPointer;
+typedef class Level_ { int raw = 1; public: property raw { get { return raw * 2; } } } Level;
+
 int main() {
     CHECK(sub(b=1, a=5) == 4);
     CHECK(sub(5, b=1) == 4);
@@ -61,6 +66,10 @@ int main() {
     // aggregates: the fields are the parameters
     Style style{color=7, bold=true};
     CHECK(style.size == 12 && style.bold && style.color == 7);
+    Dot dot{y=2, x=1};
+    Tagged tagged = Tagged{y=4, x=3};
+    TaggedPointer tagged_pointer = &tagged;
+    CHECK(dot.x == 1 && dot.y == 2 && tagged_pointer->x == 3 && tagged.y == 4 && Level().raw == 2);
 
     // lambdas and nested calls
     auto difference = [](int p, int q) { return p - q; };
