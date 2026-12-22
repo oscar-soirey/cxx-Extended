@@ -1,0 +1,38 @@
+// <task> and <channel>
+#include "check.hpp"
+#include <channel>
+#include <numeric>
+#include <random>
+#include <string>
+#include <task>
+#include <vector>
+
+int main() {
+    std::vector<int> numbers(20000);
+    std::iota(numbers.begin(), numbers.end(), 1);
+    std::vector<std::string> texts = stde::parallel_map(numbers, [](int n) { return std::to_string(n); });
+    CHECK(texts.size() == 20000 && texts[0] == "1" && texts[19999] == "20000");
+    CHECK(stde::parallel_reduce(numbers, 0LL, [](long long a, long long b) { return a + b; }) == 200010000);
+    CHECK(stde::parallel_reduce(std::vector<std::string>{"a", "b", "c"}, std::string(), std::plus<>()) == "abc");
+    std::shuffle(numbers.begin(), numbers.end(), std::mt19937(1));
+    stde::parallel_sort(numbers.begin(), numbers.end());
+    CHECK(std::is_sorted(numbers.begin(), numbers.end()) && numbers[0] == 1);
+    CHECK(stde::parallel_width() >= 1 && stde::blocking([] { return 3; }) == 3);
+
+    // more waiting tasks than threads: the pool must not get stuck
+    stde::Channel<int> input(2), output;
+    std::vector<stde::Task<>> workers;
+    for (int w = 0; w < 40; ++w) workers.push_back(spawn { for (int n : input) output.send(n * 2); });
+    for (int i = 0; i < 500; ++i) CHECK(input.send(i));
+    input.close();
+    for (auto& worker : workers) worker.get();
+    output.close();
+    int total = 0, count = 0;
+    while (auto n = output.receive()) { total += *n; ++count; }
+    CHECK(count == 500 && total == 249500 && !input.send(1) && !output.try_receive() && output.closed());
+
+    stde::Channel<std::string> once(1);
+    auto sender = spawn once.send("x");
+    CHECK(once.receive() == "x" && sender.get() && once.size() == 0);
+    return 0;
+}
