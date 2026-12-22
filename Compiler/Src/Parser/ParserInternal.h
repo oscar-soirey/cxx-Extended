@@ -109,4 +109,9 @@ void parse_items(Parser *p, size_t a, size_t b, int64_t parent, ClassScope *cls)
 int64_t parse_safe_declaration(Parser *p, size_t i, size_t b, int64_t parent, const ClassScope *cls);
 int parse_safe_block(Parser *p, int64_t parent, size_t i, size_t b);
 
+/* ParseParallel.c. Each one returns 0 when the word at i is an ordinary name. */
+int parse_spawn(Parser *p, int64_t parent, size_t i, size_t b, int statement);
+int parse_parallel(Parser *p, int64_t parent, size_t i, size_t b);
+int parse_lock(Parser *p, int64_t parent, size_t i, size_t b);
+
 #endif /* CXXE_PARSER_PARSER_INTERNAL_H */
