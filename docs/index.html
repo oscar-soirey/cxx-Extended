@@ -15,6 +15,8 @@
   aside a:hover, aside a:focus-visible { color: #fff; text-decoration: underline; }
   main { margin-left: 240px; padding: 40px 48px; max-width: 900px; }
   h1 { margin-top: 0; }
+  main h1:not(:first-child) { margin-top: 72px; padding-top: 16px; border-top: 3px solid #222; }
+  aside a.chapter { color: #fff; font-weight: bold; margin-top: 16px; }
   h2 { margin-top: 48px; padding-top: 8px; border-top: 1px solid #ccc; }
   code { background: #eee; padding: 1px 5px; font-family: ui-monospace, Consolas, monospace; font-size: 0.92em; }
   pre { background: #fff; border: 1px solid #d6d6d6; padding: 14px; overflow-x: auto; border-radius: 4px; }
@@ -149,535 +151,706 @@
   <nav>
     <a href="#introduction">Introduction</a>
     <a href="#download">Download</a>
-    <a href="./CxxExtended_Language_Guide_v6.pdf" target="_blank" rel="noopener noreferrer">Language Guide (PDF)</a>
-    <a href="#repository">Source Code</a>
-    <a href="#status">Feature Status</a>
-    <a href="#compatibility">C++ Compatibility</a>
-    <a href="#cli">Command Line (cxxe)</a>
-    <a href="#build">Building the Compiler</a>
-    <a href="#pipeline">How cxxe Works</a>
-    <a href="#headers">CXXE Headers (.hppe)</a>
-    <a href="#parameters">Named Parameters</a>
-    <a href="#decorators">Native Decorators</a>
-    <a href="#custom">Custom decorators</a>
-    <a href="#lifecycle">Lifecycle Decorators</a>
-    <a href="#signals">Signals</a>
-    <a href="#defer">defer</a>
-    <a href="#enums">Inspectable Enums</a>
-    <a href="#properties">Properties</a>
-    <a href="#ioutput">Output Redirection (IOutput)</a>
-    <a href="#cmake">CMake Toolchain</a>
-    <a href="#runtime">Runtime Library (std)</a>
-    <a href="#stdlib">Standard Library</a>
-    <a href="#diagnostics">Diagnostics</a>
-    <a href="#language-server">Language Server</a>
-    <a href="#concepts">Concepts</a>
-    <a href="#resources">Resources</a>
-    <a href="#notes">Notes and Limitations</a>
+    <a href="https://github.com/oscar-soirey/cxx-Extended" target="_blank" rel="noopener noreferrer">Source Code</a>
+<!-- nav -->
+<a class="chapter" href="#installation-and-command-line">Installation and command line</a>
+<a href="#installation">Installation</a>
+<a href="#programs">Programs</a>
+<a href="#translation">Translation</a>
+<a href="#options">Options</a>
+<a href="#runtime">Runtime</a>
+<a href="#cmake">CMake</a>
+<a href="#editors">Editors</a>
+<a class="chapter" href="#language-reference">Language reference</a>
+<a href="#named-arguments">Named arguments</a>
+<a href="#properties">Properties</a>
+<a href="#defer">defer</a>
+<a href="#interpolated-strings">Interpolated strings</a>
+<a href="#dynamic">dynamic</a>
+<a href="#match">match</a>
+<a href="#null-safety">Null safety</a>
+<a href="#custom-decorators">Custom decorators</a>
+<a href="#reflection">Reflection</a>
+<a href="#enums">Enums</a>
+<a href="#serialization">Serialization</a>
+<a href="#lifecycle-decorators">Lifecycle decorators</a>
+<a href="#headers">Headers</a>
+<a href="#notes">Notes</a>
+<a class="chapter" href="#standard-library">Standard library</a>
+<a href="#json">json</a>
+<a href="#text">text</a>
+<a href="#file">file</a>
+<a href="#event">event</a>
+<a href="#ioutput">ioutput</a>
+<a href="#dynamic_list">dynamic_list</a>
+<a href="#stopwatch">stopwatch</a>
+<a class="chapter" href="#language-server">Language server</a>
+<a href="#features">Features</a>
+<a href="#building">Building</a>
+<a href="#using-it-in-an-editor">Using it in an editor</a>
+<a href="#code">Code</a>
+<!-- /nav -->
   </nav>
 </aside>
 
 <main>
   <h1 id="introduction">C++Extended (cxxe)</h1>
-  <p>C++ is powerful, but it carries decades of ceremony: plumbing to observe a variable, boilerplate for getters, fragile macros for converting an <code>enum</code> to a string, and misused destructors to imitate <code>finally</code>.</p>
-  <p><strong>C++Extended</strong> (compiler: <code>cxxe</code>) is a C++ superset that keeps <strong>100% of C++ features</strong> and adds a layer of modern ergonomics: decorators, signals, <code>defer</code>, native properties, runtime reflection, and more. The principle is simple: <code>cxxe</code> transforms your extended code into standard C++, without removing anything from the original language.</p>
-  <p>There is no new language to learn. You simply extend the one you already know.</p>
+  <p><strong>C++Extended</strong> is C++ with a few things it lacks: named arguments, properties, decorators, <code>defer</code>, pattern matching, null-safe access, string interpolation, reflection, JSON serialization.</p>
+  <p>Its compiler, <code>cxxe</code>, translates <code>.cppe</code> files to standard C++17, which any C++ compiler then builds. It is a superset: all your C++ code remains valid, and comes out unchanged. A project can adopt it one file at a time.</p>
+<pre><code class="language-cpp">class Player {
+public:
+    std::string name;
+    int health = 100;
+    property health {                                // code around a variable
+        get { return health; }
+        set { health = std::clamp(value, 0, 100); }
+    }
+};
 
+void heal(Player* player, int amount = 10, bool loud = true) {
+    defer std::cout &lt;&lt; "done\n";                     // runs last
+    player?-&gt;health += amount;                       // skipped when null
+    if (loud) std::cout &lt;&lt; $"healed {player?-&gt;name}\n";
+}
 
-    <div class="guide-link" style="margin: 0 0 28px 0;">
-    <a href="./CxxExtended_Language_Guide_v6.pdf" target="_blank" rel="noopener noreferrer"><strong>Read the C++Extended Language Guide (PDF)</strong></a>
-  </div>
+heal(&amp;ann, loud=false);                              // named argument</code></pre>
+  <p>Signals (<code>signal:</code>), described in earlier versions of this page, were abandoned: a property with an <a href="#event">event</a> does the same.</p>
+  <p>Older document: <a href="./CxxExtended_Language_Guide_v6.pdf" target="_blank" rel="noopener noreferrer">Language Guide v6 (PDF)</a>.</p>
 
-<h2 id="download">Download</h2>
-  <p>Download C++Extended releases directly from GitHub.</p>
-<div id="releases-list" class="release-list">
+  <h2 id="download">Download</h2>
+  <div id="releases-list" class="release-list">
     <div class="note"><strong>Loading releases...</strong></div>
   </div>
 
-  <h2 id="repository">Source Code</h2>
-  <p>
-    <a href="https://github.com/oscar-soirey/cxx-Extended" target="_blank" rel="noopener noreferrer">
-      View the C++Extended source code on GitHub
-    </a>
-  </p>
+<!-- content -->
+<h1 id="installation-and-command-line">Installation and command line</h1>
+<h2 id="installation">Installation</h2>
+<p>Download the package of your system from the <a href="https://github.com/oscar-soirey/cxx-Extended/releases">releases</a>, extract it and add its folder to the <code>PATH</code>. When there is none, or to get the latest version, build cxxe: it only needs a C compiler and CMake.</p>
+<pre><code class="language-sh">git clone https://github.com/oscar-soirey/cxx-Extended
+cd cxx-Extended
+cmake -S Compiler -B build
+cmake --build build --config Release
+cmake --install build --config Release --prefix ~/cxxe   # any folder</code></pre>
+<p>On Windows with MinGW, <code>Compiler\Build.bat</code> also builds <code>cxxe.exe</code> at the root of the repository. Keep the <code>stde</code> folder next to the executable: it holds the standard headers.</p>
+<p><code>build</code> and <code>run</code> also need a C++17 compiler: g++ or clang++ (on Windows, MinGW-w64). To use Visual C++, go through <a href="#cmake">CMake</a>.</p>
+<h2 id="programs">Programs</h2>
+<pre><code class="language-sh">cxxe run hello.cppe                      # build and run
+cxxe build main.cppe player.cppe -o game # one program from several files
+cxxe build main.cppe util.cpp -o game -- -O2 -lm</code></pre>
+<p><code>build</code> translates the <code>.cppe</code> files and the <code>.hppe</code> headers they include, then calls the C++ compiler: <code>$CXX</code>, or g++, or clang++. What follows <code>--</code> is passed to it. Its errors refer to the lines of the <code>.cppe</code> files.</p>
+<p>Arguments after the file of <code>run</code> are those of the program.</p>
+<h2 id="translation">Translation</h2>
+<pre><code class="language-sh">cxxe translate main.cppe main.cpp   # '-' writes to the standard output
+cxxe check main.cppe player.cppe    # only report the errors</code></pre>
+<p><code>translate</code> does not translate the included <code>.hppe</code> headers: do it for each of them (<code>player.hppe</code> to <code>player.hpp</code>), or let <code>build</code> or CMake do it.</p>
+<p>Errors are written <code>file:line:column: error: message</code>. The exit code is 0, 1 for an error in the source, or 2 for a wrong command line.</p>
+<h2 id="options">Options</h2>
+<p>They come before the command.</p>
+<table>
+<tr><th>Option</th><th></th></tr>
+<tr><td><code>-I &lt;dir&gt;</code></td><td>include directory, repeatable</td></tr>
+<tr><td><code>-std=&lt;standard&gt;</code></td><td>C++ standard used by <code>build</code> and <code>run</code>: <code>c++17</code>, <code>c++20</code> (default), <code>c++23</code>…</td></tr>
+<tr><td><code>-h</code>, <code>--help</code></td><td></td></tr>
+<tr><td><code>-v</code>, <code>--version</code></td><td></td></tr>
+</table>
+<h2 id="runtime">Runtime</h2>
+<p>Generated files may include <code>cxxe_runtime.hpp</code>, which contains <code>dynamic</code>, the reflection, the enums… Its two files are embedded in cxxe. <code>build</code>, <code>run</code> and CMake take care of them; in another build system, export them and compile <code>cxxe_runtime.cpp</code> with the program:</p>
+<pre><code class="language-sh">cxxe runtime export generated/
+cxxe translate main.cppe generated/main.cpp
+g++ -std=c++20 -Igenerated -I&lt;cxxe folder&gt;/stde generated/*.cpp -pthread -o program</code></pre>
+<p><code>runtime header &lt;file&gt;</code> and <code>runtime source &lt;file&gt;</code> write only one of them. The runtime needs C++17 and no other library. <code>-pthread</code> is for <code>&lt;ioutput&gt;</code>.</p>
+<h2 id="cmake">CMake</h2>
+<p><code>CMake/CXXE.cmake</code> adds functions that work like those of CMake, with <code>.cppe</code> and <code>.hppe</code> files:</p>
+<pre><code class="language-cmake">cmake_minimum_required(VERSION 3.24)
+project(Game LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 20)
 
-  <h2 id="status">Feature Status</h2>
-  <table>
-    <tr><th>Feature</th><th>Status</th></tr>
-    <tr><td>All C++ features</td><td>Available</td></tr>
-    <tr><td>Named Parameters</td><td>Available</td></tr>
-    <tr><td>Native Decorators (<code>@register</code>, <code>@exposed</code>, …)</td><td>Available</td></tr>
-    <tr><td>Custom decorators</td><td>Available</td></tr>
-    <tr><td><code>@deprecated</code>, <code>@since</code>, <code>@experimental</code></td><td>Available</td></tr>
-    <tr><td>Signals (<code>signal:</code>)</td><td>Abandoned</td></tr>
-    <tr><td><code>defer</code></td><td>Available</td></tr>
-    <tr><td>Inspectable Enums</td><td>Available</td></tr>
-    <tr><td>Properties (<code>property</code>)</td><td>Available</td></tr>
-    <tr><td>Output Redirection (<code>IOutput</code>)</td><td>Available</td></tr>
-    <tr><td>CMake Toolchain</td><td>Available</td></tr>
-    <tr><td>Command-line converter (<code>cxxe parse / emit / roundtrip / dump</code>)</td><td>Available</td></tr>
-    <tr><td>Embedded runtime (<code>cxxe runtime export / header / source</code>)</td><td>Available</td></tr>
-    <tr><td>CXXE headers (<code>.hppe</code>) and cross-file imports</td><td>Available</td></tr>
-    <tr><td>Language Server (<code>cxxe-language-server</code>, LSP)</td><td>Available</td></tr>
-    <tr><td>IDE extensions (VS Code, Visual Studio, CLion, …)</td><td>Planned</td></tr>
-    <tr><td>Decorator templates</td><td>Planned</td></tr>
-    <tr><td>Type <code>dynamic</code></td><td>Testing Phase</td></tr>
-    <tr><td>Pattern matching (<code>match</code>)</td><td>Testing Phase</td></tr>
-    <tr><td>JSON / XML / other formats</td><td>Concept</td></tr>
-    <tr><td>Automatic serialization (<code>@serializable</code>)</td><td>Concept</td></tr>
-    <tr><td>Null safety (<code>player?-&gt;update()</code>)</td><td>Concept</td></tr>
-    <tr><td>Standard library: <code>&lt;ioutput&gt;</code></td><td>Available</td></tr>
-    <tr><td>Standard library: <code>&lt;dynamic_list&gt;</code></td><td>Concept</td></tr>
-  </table>
+list(APPEND CMAKE_MODULE_PATH "/path/to/cxxe/CMake")
+include(CXXE)
 
-  <h2 id="compatibility">C++ Compatibility</h2>
-  <p>C++Extended is a <strong>superset</strong> of C++: any valid C++ code is also valid C++Extended code. An existing project can therefore be migrated file by file.</p>
-  <p>Extended sources use the <code>.cppe</code> extension; extended headers use <code>.hppe</code>. Plain <code>.cpp</code> / <code>.hpp</code> files pass through untouched, so both kinds can live in the same project.</p>
+cxxe_add_library(engine STATIC src/engine.cppe INCLUDE_DIRS include)
+cxxe_add_executable(game src/main.cppe src/util.cpp INCLUDE_DIRS include)
+target_link_libraries(game PRIVATE engine)</code></pre>
+<p>They translate the sources, and the headers found next to them and in <code>INCLUDE_DIRS</code>, only when a file changed. The result is an ordinary target for any compiler: GCC, Clang, Visual C++.</p>
+<p>The compiler is the <code>cxxe</code> target when <code>Compiler/</code> is part of the build, then <code>CXXE_EXECUTABLE</code>, then the one next to the module or in the <code>PATH</code>. To download and build it with the project:</p>
+<pre><code class="language-cmake">include(FetchContent)
+FetchContent_Declare(cxxe GIT_REPOSITORY https://github.com/oscar-soirey/cxx-Extended GIT_TAG main SOURCE_SUBDIR Compiler)
+FetchContent_MakeAvailable(cxxe)
+list(APPEND CMAKE_MODULE_PATH "${cxxe_SOURCE_DIR}/CMake")
+include(CXXE)</code></pre>
+<p>With the toolchain file, <code>include(CXXE)</code> is not needed:</p>
+<pre><code class="language-sh">cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE=/path/to/cxxe/CMake/CXXEToolchain.cmake</code></pre>
+<p><a href="https://github.com/oscar-soirey/cxx-Extended/tree/main/CMake/example"><code>CMake/example</code></a> is a complete project.</p>
+<h2 id="editors">Editors</h2>
+<p>The <a href="https://github.com/oscar-soirey/cxx-Extended/tree/main/Tools/Extensions/Vscode/Source">VS Code extension</a> gives highlighting, errors while typing, completion, navigation, renaming, a view of the generated C++, and a Run command. Install the <code>.vsix</code> file of a release with <code>code --install-extension cxxe-vscode-….vsix</code>.</p>
+<p>Other editors can use the <a href="#language-server">language server</a>, <code>cxxe-language-server</code>, through the Language Server Protocol.</p>
 
-  <h2 id="cli">Command Line (cxxe)</h2>
-  <p>The compiler is a stand-alone executable. It lexes and parses your code itself (it does <strong>not</strong> call clang, LLVM or any C++ compiler), stores it in an intermediate representation called <strong>CPIR</strong>, and generates standard C++ from it.</p>
-<pre><code>cxxe [options] &lt;command&gt; [arguments]</code></pre>
-  <h3>Commands</h3>
-  <table>
-    <tr><th>Command</th><th>Description</th></tr>
-    <tr><td><code>parse &lt;input&gt; &lt;output.cpir&gt;</code></td><td>Parses a source file into CPIR and prints the number of nodes and tokens.</td></tr>
-    <tr><td><code>emit &lt;input.cpir&gt; &lt;output.cpp&gt;</code></td><td>Generates C++ from a CPIR file.</td></tr>
-    <tr><td><code>roundtrip &lt;input&gt; &lt;output.cpp&gt;</code></td><td>Parses then generates C++ in one step (this is what the CMake toolchain uses). The temporary CPIR file <code>.cxxe.tmp.cpir</code> is removed afterwards.</td></tr>
-    <tr><td><code>dump &lt;input.cpir&gt;</code></td><td>Displays the contents of a CPIR file (useful for debugging the compiler).</td></tr>
-    <tr><td><code>runtime export &lt;directory&gt;</code></td><td>Writes <code>cxxe_runtime.hpp</code> and <code>cxxe_runtime.cpp</code> into the directory (created if needed).</td></tr>
-    <tr><td><code>runtime header &lt;output.hpp|-&gt;</code></td><td>Writes only the runtime header. Use <code>-</code> to print to stdout.</td></tr>
-    <tr><td><code>runtime source &lt;output.cpp|-&gt;</code></td><td>Writes only the runtime source. Use <code>-</code> to print to stdout.</td></tr>
-  </table>
-  <h3>Options</h3>
-  <table>
-    <tr><th>Option</th><th>Description</th></tr>
-    <tr><td><code>-h</code>, <code>--help</code></td><td>Shows the help message.</td></tr>
-    <tr><td><code>-v</code>, <code>--version</code></td><td>Shows the version (<code>CXXE 0.1</code>).</td></tr>
-    <tr><td><code>-I &lt;dir&gt;</code> or <code>-I&lt;dir&gt;</code></td><td>Adds an include search directory. May be repeated.</td></tr>
-  </table>
-  <p>Options must come <strong>before</strong> the command. Usage errors (unknown option, wrong number of arguments, unknown command) exit with code <code>2</code>.</p>
-<pre><code>cxxe parse main.cppe main.cpir
-cxxe emit main.cpir main.cpp
-cxxe -I include roundtrip main.cppe generated.cpp
-cxxe dump main.cpir
-cxxe runtime export ./runtime</code></pre>
+<h1 id="language-reference">Language reference</h1>
+<p>Everything C++Extended adds to C++. All C++ code remains valid: a <code>.cppe</code> file that uses none of these features is translated to the same file, byte for byte.</p>
+<p>The examples leave out the standard <code>#include</code> lines they need (<code>&lt;iostream&gt;</code>, <code>&lt;string&gt;</code>…). They are compiled and run by the test suite.</p>
+<h2 id="named-arguments">Named arguments</h2>
+<p>Arguments can be passed by name, in any order, after the positional ones. Parameters that are left out take their default value.</p>
+<pre><code class="language-cpp">int volume(int width, int height = 2, int depth = 1) { return width * height * depth; }
 
-  <h2 id="build">Building the Compiler</h2>
-  <p><code>cxxe</code> is written in C11 with no external dependency. Two build scripts are provided in the <code>Compiler/</code> folder.</p>
-<pre><code>:: Windows (MinGW gcc) - produces cxxe.exe at the repository root
-Compiler\Build.bat
-
-# Any platform with CMake
-cmake -S Compiler -B Compiler/build
-cmake --build Compiler/build</code></pre>
-  <p><code>Build.bat</code> accepts an optional output path as its first argument. Self-hosting tests are run with <code>Tests/SelfHost/run.sh</code> (Linux or Git Bash, with <code>gcc</code>/<code>g++</code> in the <code>PATH</code>).</p>
-
-  <h2 id="pipeline">How cxxe Works</h2>
-<pre><code>.cppe source -&gt; Lexer -&gt; Parser -&gt; Frontend (includes) -&gt; Sema -&gt; CodeGen -&gt; .cpp
-                              |                                  |
-                              +---------- Ir (CPIR) &lt;------------+--&gt; IrSerialize (.cpir)</code></pre>
-  <p>The lexer keeps a <strong>lossless</strong> token stream (every byte, including whitespace and comments), so unknown constructs survive the round trip unchanged. The generated C++ is byte-for-byte identical to the input for any code that does not use an extension.</p>
-  <table>
-    <tr><th>Module (<code>Src/</code>)</th><th>Role</th></tr>
-    <tr><td><code>Core/</code></td><td>Common includes, memory and diagnostics, string buffer, file I/O, paths and the executable directory.</td></tr>
-    <tr><td><code>Lexer/</code></td><td>Lossless token model and the C++/CXXE lexer.</td></tr>
-    <tr><td><code>Ir/</code></td><td>CPIR tree, binary <code>.cpir</code> format (<code>IrSerialize</code>) and the <code>dump</code> command (<code>IrDump</code>).</td></tr>
-    <tr><td><code>Parser/</code></td><td>Tokens to IR: decorators, custom decorators, expressions, declarations, preprocessor, classes and properties.</td></tr>
-    <tr><td><code>Frontend/</code></td><td>Resolves <code>#include</code> and imports the declarations of included headers (including the <code>std</code> headers).</td></tr>
-    <tr><td><code>Sema/</code></td><td>Type and property lookup, native feature resolution, named-argument binding and checks.</td></tr>
-    <tr><td><code>CodeGen/</code></td><td>C++ generation: named calls, runtime registry, decorators, properties, <code>match</code>, source emission.</td></tr>
-    <tr><td><code>Runtime/</code></td><td>Embedded runtime sources and the <code>cxxe runtime</code> command.</td></tr>
-    <tr><td><code>Driver/</code></td><td>Chains the stages (<code>build_ir_from_cpp</code>).</td></tr>
-    <tr><td><code>Cli/</code></td><td>Help text, error reporting and <code>main</code>.</td></tr>
-  </table>
-  <p>Properties, constructors and named arguments are recognized <em>while parsing</em>, so declarations from included CXXE headers must be known first. <code>cxxe</code> therefore parses once to discover includes and, if they contribute declarations, parses again with them pre-loaded.</p>
-
-  <h2 id="headers">CXXE Headers (.hppe) and Includes</h2>
-  <p>A <code>.hppe</code> header can use <strong>every</strong> CXXE feature (properties, named arguments, decorators). <code>cxxe</code> translates it to a <code>.hpp</code>, and every <code>#include "x.hppe"</code> is emitted as <code>#include "x.hpp"</code>.</p>
-  <p>Classes, properties, functions and custom decorators declared in included headers are imported before the file is analyzed, so <code>obj.prop = v</code>, <code>f(b=1, a=2)</code> and custom decorators work <strong>across files</strong>.</p>
-  <h3>Include resolution</h3>
-  <ul>
-    <li><code>#include "file"</code>: searched relative to the including file, then in each <code>-I</code> directory. An unresolvable quoted include is an error.</li>
-    <li><code>#include &lt;file&gt;</code>: searched in each <code>-I</code> directory, then in the including file's directory. Unresolved angle includes are assumed to be system headers and are left alone.</li>
-    <li><code>#include_next</code> and <code>#import</code> are understood; includes built from macros cannot be resolved.</li>
-    <li>Recognized header extensions: <code>.h</code>, <code>.hpp</code>, <code>.he</code>, <code>.hppe</code>, <code>.hh</code>, <code>.hxx</code>, <code>.inl</code>, <code>.inc</code>.</li>
-    <li>The CXXE standard headers live in the <code>std</code> folder next to <code>cxxe.exe</code> and are found automatically, with no <code>-I</code> needed.</li>
-  </ul>
-
-  <h2 id="parameters">Named Parameters</h2>
-  <p>Arguments can be passed by name, in any order.</p>
-<pre><code>int add(int a, int b);
-
-int main() {
-    int r = add(b=5, a=4);
-}</code></pre>
-  <p>The compiler reorders the arguments to match the declaration and emits a normal call (<code>add(4, 5)</code>). Named calls are resolved against the declarations visible in the file <em>and</em> in its included headers, and nested named calls are supported.</p>
-  <ul>
-    <li>An unknown, duplicated or missing argument name is a compile-time error.</li>
-    <li>If no declaration of the function is visible, the call is left untouched (it is then a plain C++ assignment expression) and a <strong>warning</strong> is printed.</li>
-  </ul>
-
-  <h2 id="decorators">Native Decorators and Reflection</h2>
-  <p>Native decorators allow classes to be registered and members to be exposed so they can be accessed <strong>at runtime</strong> by name.</p>
-  <table>
-    <tr><th>Decorator</th><th>Role</th></tr>
-    <tr><td><code>@register</code></td><td>Registers the class in the factory.</td></tr>
-    <tr><td><code>@exposed</code></td><td>Exposes a member to reflection. It must be <code>public</code>.</td></tr>
-  </table>
-  <ul>
-    <li><code>@register</code> applies to a named <code>class</code>, <code>struct</code>, <code>union</code> or <code>enum</code>.</li>
-    <li><code>@exposed</code> applies to a <strong>public member variable</strong> or a <strong>public method</strong> (up to 64 parameters).</li>
-    <li>Registration is automatic: <code>cxxe</code> generates a <code>cxxe_generated::register_all()</code> function and a static object that calls it at program start-up.</li>
-    <li>A registered class must be default-constructible to be created through the factory.</li>
-  </ul>
-<pre><code>@register
-class A {
-public:
-    @exposed int health;
-};</code></pre>
-
-  <h3>Creating Instances</h3>
-<pre><code>// Instantiate by name
-A* obj = std::factory_new("A");
-
-// Same thing, with a "new" syntax
-A* obj2 = new std::factory_find("A")();</code></pre>
-  <p>Both forms are <strong>runtime</strong> lookups in the class registry; <code>cxxe</code> never replaces the name by the type at compile time. <code>new std::factory_find("A")()</code> is rewritten into <code>std::factory_new("A")</code>, and both are wrapped so the registry is initialized first (<code>(cxxe_generated::register_all(), std::factory_new("A"))</code>). The result converts to <code>A*</code>, and throws if the class is not registered or the type does not match.</p>
-
-  <h3>Accessing Exposed Members</h3>
-<pre><code>obj->get_member("health") = 4;</code></pre>
-  <p><code>get_member</code> is always a <strong>runtime</strong> intrinsic, even with a string literal. <code>cxxe</code> rewrites it into <code>std::get_member(obj, "health")</code> (preceded by the registry initialization), which looks the member up by name when the line executes. It is not turned into <code>obj->health</code>.</p>
-  <p>Exposed <strong>methods</strong> can be called the same way. The call goes through the runtime registry and returns a <code>std::DynamicValue</code>:</p>
-<pre><code>@register
-class Player {
-public:
-    @exposed int health;
-    @exposed void heal(int amount) { health += amount; }
+struct Window {
+    Window(int width, int height = 600, std::string title = "untitled")
+        : width(width), height(height), title(title) {}
+    int width, height;
+    std::string title;
 };
 
-Player p;
-std::get_member(p, "heal")(10);               // runtime call
-int h = std::get_member(p, "health");         // runtime read</code></pre>
-  <p>Reading or writing an exposed member that does not exist, is not registered, or is of the wrong kind (field vs. method) throws a <code>std::runtime_error</code>.</p>
+struct Style { int size = 12; bool bold = false; int color = 0; };
 
-  <h3>Dynamic Usage</h3>
-  <p>Everything is resolved <strong>at runtime</strong>: the name can come from a source unknown at compile time.</p>
-<pre><code>std::factory_new(unknown_string);</code></pre>
-  <div class="note">An <code>@exposed</code> member must be <code>public</code>.</div>
-
-  <h2 id="custom">Custom decorators</h2>
-  <p>You can declare your own decorators. A decorator receives the decorated function (<code>func</code>) and wraps it as you wish.</p>
-<pre><code>void @my_decorator() -> func(int a) {
-    before();
-    func(a);
-    after();
+int main() {
+    std::cout &lt;&lt; volume(depth=4, width=3) &lt;&lt; "\n";  // prints 24
+    Window w(800, title="Editor");                  // constructors
+    Style s{color=7, bold=true};                    // fields of an aggregate
+    std::cout &lt;&lt; w.title &lt;&lt; w.height &lt;&lt; s.size &lt;&lt; "\n"; // prints Editor60012
 }</code></pre>
-  <p>A decorator can also take <strong>parameters</strong>:</p>
-<pre><code>void @my_decorator(/* decorator parameters */) -> func(int a) {
-    before();
-    func(a);
-    after();
-}</code></pre>
-  <p>Usage:</p>
-<pre><code>@my_decorator
-void work(int a) { /* ... */ }</code></pre>
-  <p>Use <code>func(...)</code> instead of a parameter list to make the decorator accept <strong>any</strong> function signature:</p>
-<pre><code>void @log() -> func(...) {
-    std::cout &lt;&lt; "call" &lt;&lt; std::endl;
-    func(...);
-}</code></pre>
-  <h3>Templates and namespaces</h3>
-<pre><code>namespace dec {
-    template&lt;typename T&gt;
-    void @my_decorator(T a) -> func(...) {
-        std::cout &lt;&lt; "before" &lt;&lt; a &lt;&lt; std::endl;
-        func(...);
-    }
-}
-
-@dec::my_decorator&lt;int&gt;(10)
-void Show(const char* a) { std::cout &lt;&lt; a &lt;&lt; std::endl; }</code></pre>
-  <p>Decorator names are resolved from the innermost scope outward (<code>A::B::dec</code>, then <code>A::dec</code>, then <code>dec</code>). Several decorators can be stacked on the same function (up to 64).</p>
-  <h3>Rules</h3>
-  <ul>
-    <li>Custom decorators apply to <strong>functions and methods with a body</strong> only.</li>
-    <li>The number of decorator arguments must match the decorator's parameters, and the number of template arguments must match its template parameters.</li>
-    <li>With an explicit <code>func(int a)</code> target, the decorated function must have the same number and types of parameters.</li>
-    <li>Using a decorator that is neither native nor declared is a compile-time error (<code>unknown decorator</code>).</li>
-    <li>Decorators declared in an included header are imported automatically.</li>
-  </ul>
-  <div class="note">Support for <strong>templates</strong> on decorators is available.</div>
-
-  <h2 id="lifecycle">Lifecycle Decorators</h2>
-  <p>Three standard decorators document the evolution of your API.</p>
-  <table>
-    <tr><th>Decorator</th><th>Description</th></tr>
-    <tr><td><code>@deprecated(msg)</code></td><td>Marks an element as deprecated, with a message.</td></tr>
-    <tr><td><code>@since(version)</code></td><td>Indicates the version in which the element was introduced.</td></tr>
-    <tr><td><code>@experimental(msg)</code></td><td>Marks an unstable API that may change.</td></tr>
-  </table>
-<pre><code>@since("1.2")
-@deprecated("Use load_v2() instead")
-void load();
-
-@experimental("The interface may change")
-void new_feature();</code></pre>
-
-  <h2 id="signals">Signals — Abandoned</h2>
-  <p>A <code>signal</code> detects changes to a variable and executes a block of code whenever it changes. It works everywhere: global scope, classes, structures, etc.</p>
-<pre><code>int my_int = 0;
-
-signal: my_int {
-    var_changed();
-}</code></pre>
-  <p>Inside a class:</p>
-<pre><code>class Player {
-public:
-    int score = 0;
-
-    signal: score {
-        update_ui();
-    }
-};</code></pre>
-
-  <h2 id="defer">defer</h2>
-  <p><code>defer</code> executes a block when <strong>leaving the current scope</strong>, regardless of the exit path.</p>
-<pre><code>void process() {
-    FILE* f = fopen("data.txt", "r");
-    defer { fclose(f); }
-
-    // ... use f ...
-}   // fclose(f) is called here</code></pre>
-
-  <h2 id="enums">Inspectable Enums</h2>
-  <p>Enums are introspectable: <code>enum → string</code> conversion, <code>string → enum</code> conversion, and other reflection operations.</p>
-<pre><code>@register
-enum class Color { Red, Green = 4, Blue };</code></pre>
-  <p>An enum must carry <code>@register</code> (and be named) to become introspectable. Reflection functions:</p>
-  <table>
-    <tr><th>Function</th><th>Description</th></tr>
-    <tr><td><code>std::enum_to_string(value)</code></td><td>Name of an enum value. Throws if the value or the enum is not registered.</td></tr>
-    <tr><td><code>std::string_to_enum&lt;E&gt;(name)</code></td><td>Enum value from its name. Throws if not found.</td></tr>
-    <tr><td><code>std::enum_has_value(value)</code></td><td><code>true</code> if the value is registered.</td></tr>
-    <tr><td><code>std::enum_has_name&lt;E&gt;(name)</code></td><td><code>true</code> if the name exists.</td></tr>
-    <tr><td><code>std::enum_names&lt;E&gt;()</code></td><td><code>std::vector&lt;std::string&gt;</code> of all names.</td></tr>
-    <tr><td><code>std::get_enum_info&lt;E&gt;()</code></td><td>Full <code>EnumInfo</code> (name, type, values).</td></tr>
-  </table>
-<pre><code>std::cout &lt;&lt; std::enum_to_string(Color::Green) &lt;&lt; std::endl;   // Green
-Color c = std::string_to_enum&lt;Color&gt;("Green");
-bool a = std::enum_has_value(c);
-bool b = std::enum_has_name&lt;Color&gt;("Green");
-std::vector&lt;std::string&gt; names = std::enum_names&lt;Color&gt;();
-auto info = std::get_enum_info&lt;Color&gt;();</code></pre>
-
-  <h2 id="properties">Properties (Native Getters/Setters)</h2>
-  <p>Classes and structures natively support properties with <code>get</code> and <code>set</code>, without boilerplate.</p>
-<pre><code>class Character {
+<p>They work for functions, methods, constructors (including member initialiser lists), templates, overloads, aggregates, and lambdas stored in an <code>auto</code> variable. cxxe must see a declaration of the function, in the file or in a header it includes; otherwise it prints a warning and leaves the call as it is.</p>
+<p>An unknown, repeated or missing argument is an error.</p>
+<div class="note"><strong>Note</strong> — In C++, <code>f(x = 1)</code> assigns <code>x</code>. It keeps that meaning unless <code>f</code> has a parameter called <code>x</code>. To assign in that case, write <code>f((x = 1))</code>.</div>
+<h2 id="properties">Properties</h2>
+<p>A property runs code when a member is read or written.</p>
+<pre><code class="language-cpp">class Character {
 public:
     int health = 100;
-
     property health {
         get { return health; }
-        set { health = clamp(value, 0, 100); }
+        set { health = std::clamp(value, 0, 100); }
     }
-};</code></pre>
-  <p>Usage:</p>
-<pre><code>Character c;
-c.health = 150;    // calls the setter: health = 100
-int h = c.health;  // calls the getter</code></pre>
-  <h3>Rules</h3>
-  <ul>
-    <li>Properties work in <code>class</code>, <code>struct</code> and <code>union</code>.</li>
-    <li>A property needs a <strong>variable with the exact same name</strong> in the same type: the property and the variable are the same thing (<code>property health</code> backs <code>int health</code>). Inside the blocks, that name refers to the variable itself.</li>
-    <li>It must contain at least a <code>get</code> or a <code>set</code> block. Inside <code>set</code>, <code>value</code> is the assigned value, typed like the backing field.</li>
-    <li>Supported operators: <code>=</code>, <code>+=</code>, <code>-=</code>, <code>*=</code>, <code>/=</code>, <code>%=</code>, <code>&amp;=</code>, <code>|=</code>, <code>^=</code>, <code>&lt;&lt;=</code>, <code>&gt;&gt;=</code>, <code>++</code> and <code>--</code>.</li>
-    <li>Compound assignments need a getter; <code>++</code> / <code>--</code> need both a getter and a setter; assigning needs a setter.</li>
-    <li>Reads and writes are rewritten into calls to generated <code>get_&lt;name&gt;()</code> / <code>set_&lt;name&gt;(value)</code> methods, everywhere an expression is allowed. Properties declared in included headers work across files.</li>
-  </ul>
+    property bool alive { get { return health &gt; 0; } } // computed
+};
 
-  <h2 id="ioutput">Output Redirection (IOutput)</h2>
-  <p>All output can be redirected natively, regardless of the mechanism used in the code:</p>
-  <ul>
-    <li><code>std::cout</code></li>
-    <li><code>printf</code></li>
-    <li><code>std::print</code></li>
-    <li>and other standard output mechanisms</li>
-  </ul>
-  <p>Redirection is based on the <code>IOutput</code> interface: implement it to send output to a file, an editor console, the network, a log, etc.</p>
-<pre><code>#include &lt;ioutput&gt;</code></pre>
-  <p>The interface lives in the standard library header <code>ioutput</code> (see <a href="#stdlib">Standard Library</a>).</p>
-
-  <h2 id="cmake">CMake Toolchain</h2>
-  <p>C++Extended integrates with <strong>CMake</strong> through a dedicated toolchain. Extended sources are processed by <code>cxxe</code> before the usual C++ compilation, so the language can be adopted in an existing project without changing the build system.</p>
-  <ul>
-    <li><code>CMake/CXXE.cmake</code> automatically translates the <code>.cppe</code> sources and the <code>.hppe</code> headers found in the target's sources and <code>INCLUDE_DIRS</code>.</li>
-    <li>The generated <code>.cpp</code> is then compiled by your normal C++ compiler.</li>
-    <li>If your code uses reflection, enums, <code>dynamic</code> or <code>match</code>, add the runtime to the build: <code>cxxe runtime export &lt;dir&gt;</code> writes <code>cxxe_runtime.hpp</code> / <code>cxxe_runtime.cpp</code> (C++17 required).</li>
-  </ul>
-
-  <h2 id="runtime">Runtime Library (std)</h2>
-  <p>Features that act at runtime are backed by a small runtime, embedded in <code>cxxe</code> and exported with <code>cxxe runtime export &lt;dir&gt;</code>. It is header-driven (<code>cxxe_runtime.hpp</code>), thread-safe (registries are mutex-protected) and lives in the <code>std</code> namespace.</p>
-  <table>
-    <tr><th>Element</th><th>Purpose</th></tr>
-    <tr><td><code>std::DynamicValue</code></td><td>Implementation of the <code>dynamic</code> type (<code>is&lt;T&gt;()</code>, <code>as&lt;T&gt;()</code>, <code>has_value()</code>). Built on <code>std::any</code>.</td></tr>
-    <tr><td><code>std::Registry</code>, <code>ClassInfo</code>, <code>MemberInfo</code></td><td>Registry of <code>@register</code> classes and their <code>@exposed</code> members.</td></tr>
-    <tr><td><code>std::register_class&lt;T&gt;(name)</code></td><td>Registers a class (generated for you; <code>.expose_field()</code> / <code>.expose_method()</code> describe its members).</td></tr>
-    <tr><td><code>std::factory_new(name)</code></td><td>Creates an instance from a class name. Returns a <code>FactoryResult</code> convertible to <code>T*</code> (throws on type mismatch).</td></tr>
-    <tr><td><code>std::factory_find(name)</code></td><td>Returns the <code>ClassInfo</code> of a registered class.</td></tr>
-    <tr><td><code>std::get_member(obj, name)</code></td><td>Returns a <code>MemberProxy</code>: assign to write a field, convert to read it, call it to invoke a method.</td></tr>
-    <tr><td><code>std::EnumRegistry</code>, <code>register_enum&lt;E&gt;</code>, <code>enum_*</code></td><td>Enum reflection, see <a href="#enums">Inspectable Enums</a>.</td></tr>
-  </table>
-  <p>Runtime errors are reported as <code>std::runtime_error</code> with a message starting with <code>CXXE:</code> (class not registered, no default constructor, member not found, read-only field, null object, …). <code>as&lt;T&gt;()</code> on the wrong type throws <code>std::bad_any_cast</code>.</p>
-
-  <h2 id="stdlib">Standard Library</h2>
-  <p>The C++Extended standard library is installed in the <code>std</code> folder next to the compiler and is found without any <code>-I</code> option.</p>
-  <table>
-    <tr><th>Header</th><th>Purpose</th><th>Status</th></tr>
-    <tr><td><code>&lt;ioutput&gt;</code></td><td>Defines <code>IOutput</code>, the interface used to redirect <code>std::cout</code>, <code>printf</code>, <code>std::print</code> and other outputs.</td><td>Available</td></tr>
-    <tr><td><code>&lt;dynamic_list&gt;</code></td><td>A list that stores objects of different types.</td><td>Concept</td></tr>
-  </table>
-
-  <h2 id="diagnostics">Diagnostics</h2>
-  <p>Errors are reported in the usual compiler format:</p>
-<pre><code>file.cppe:12:5: error: @exposed member 'health' must be public</code></pre>
-  <table>
-    <tr><th>Area</th><th>Examples of errors</th></tr>
-    <tr><td>Named arguments</td><td>Unknown, duplicated or missing argument name. (A named call to a function with no visible declaration only produces a warning.)</td></tr>
-    <tr><td>Native decorators</td><td><code>@register</code> on something other than a class/struct/union/enum; unnamed enum; <code>@exposed</code> on something other than a member variable or method; <code>@exposed</code> member not <code>public</code>.</td></tr>
-    <tr><td>Custom decorators</td><td>Unknown decorator; wrong number of decorator arguments; wrong number of template arguments; mismatch between the decorator's <code>func(...)</code> signature and the decorated function; decorator applied to something that is not a function or method; more than 64 decorators on one function.</td></tr>
-    <tr><td>Properties</td><td>No <code>get</code> or <code>set</code> block; no backing variable with the same name; missing setter; missing getter for a compound assignment; missing getter or setter for <code>++</code> / <code>--</code>.</td></tr>
-    <tr><td><code>match</code></td><td>Invalid statement; value is not a simple variable; no case; more than 128 cases.</td></tr>
-    <tr><td>Includes and files</td><td>Unresolvable <code>#include "file"</code>; file that cannot be opened, read or written.</td></tr>
-  </table>
-
-  <h2 id="language-server">Language Server</h2>
-  <p><code>cxxe-language-server</code> is the shared LSP server for C++Extended. IDE extensions (VS Code, Visual Studio, CLion, …) only act as thin adapters: they register the <code>.cppe</code> language, start the server, connect to it over LSP (JSON-RPC on stdin/stdout) and provide the icon, settings and commands of their IDE.</p>
-  <p>The server reuses the real CXXE front end (lexer, parser, IR, decorators, properties, named arguments) instead of re-implementing C++, so it understands C++Extended syntax natively and works standalone.</p>
-  <h3>Supported features</h3>
-  <ul>
-    <li><code>initialize</code>, <code>shutdown</code>, <code>exit</code>; full document synchronization (<code>didOpen</code>, <code>didChange</code>, <code>didClose</code>);</li>
-    <li>diagnostics: syntax errors, structural errors, invalid decorators, inconsistent properties;</li>
-    <li><code>documentSymbol</code> and <code>workspace/symbol</code> (open documents), <code>hover</code>, <code>definition</code>, textual <code>references</code> in the current document;</li>
-    <li>completion: general, C++E decorators, C++E members after <code>.</code> / <code>-&gt;</code>, named arguments;</li>
-    <li><code>signatureHelp</code> and <code>semanticTokens/full</code>.</li>
-  </ul>
-  <h3>Building the server</h3>
-<pre><code># GCC
-gcc -std=c11 -O2 -Wall -Wextra -Werror cxxe_language_server.c -o cxxe-language-server
-
-# Clang
-clang -std=c11 -O2 -Wall -Wextra -Werror -Wno-unused-but-set-variable \
-  cxxe_language_server.c -o cxxe-language-server</code></pre>
-  <div class="note">Full semantic analysis of C++ (advanced templates, complete overload resolution, …) is intentionally out of scope. The planned next step is an optional <code>clangd</code> backend: CXXE generates compilable C++, <code>clangd</code> analyzes it, and a source map remaps diagnostics, definitions and hovers back to the original <code>.cppe</code>.</div>
-  <p>See <a href="./CXXE_LANGUAGE_SERVER.md">CXXE_LANGUAGE_SERVER.md</a> for the validation report (18 complex files, GCC/Clang strict builds, ASan/UBSan).</p>
-
-
-  <h2 id="concepts">Features in Testing &amp; Roadmap</h2>
-  <div class="note">These features are currently in the <strong>testing phase</strong>. Their syntax and behavior may still change based on testing and feedback.</div>
-
-  <h3>Type dynamic <small>(Testing Phase)</small></h3>
-  <p>A type whose actual type is only known at <strong>runtime</strong>. A <code>dynamic</code> value can hold values of different types and provides <code>is&lt;T&gt;()</code> for type checking and <code>as&lt;T&gt;()</code> for accessing the stored value.</p>
-<pre><code>dynamic value = 42;
-
-if (value.is&lt;int&gt;()) {
-    int x = value.as&lt;int&gt;();
-    std::cout &lt;&lt; "int = " &lt;&lt; x &lt;&lt; std::endl;
+int main() {
+    Character c;
+    c.health = 150;
+    std::cout &lt;&lt; c.health &lt;&lt; "\n";   // prints 100
+    c.health -= 200;
+    std::cout &lt;&lt; c.alive &lt;&lt; "\n";    // prints 0
+}</code></pre>
+<ul>
+<li><code>property name { … }</code> wraps the member variable with exactly the same name.</li>
+<li><code>property Type name { … }</code> has no variable: its value is computed.</li>
+<li><code>get</code> returns the value; <code>set</code> receives the new one in <code>value</code>. One of the two can be omitted. Without <code>get</code>, reading gives the variable; without <code>set</code>, writing is an error.</li>
+<li>Every operator works: <code>=</code>, <code>+=</code>, <code>++</code>… as well as chained assignments, on objects reached through pointers, containers, calls and templates.</li>
+<li>Inside the class, the bare name <code>health</code> is the variable itself, and <code>this-&gt;health</code> goes through the property.</li>
+<li>They are inherited, and work in classes, structs and unions. Arrays and static variables cannot be wrapped.</li>
+</ul>
+<p>The generated accessors are ordinary methods, <code>get_health()</code> and <code>set_health(value)</code>: plain C++ files can call them.</p>
+<h2 id="defer">defer</h2>
+<p><code>defer</code> runs code at the end of the scope, however it is left: end of block, <code>return</code>, <code>break</code>, exception. Several <code>defer</code> run in reverse order.</p>
+<pre><code class="language-cpp">void work() {
+    std::puts("open");
+    defer std::puts("close");           // one statement
+    defer { std::puts("save"); }        // or a block
+    std::puts("use");
 }
 
-value = 3.14f;
-std::cout &lt;&lt; value.as&lt;float&gt;() &lt;&lt; std::endl;
-
-value = std::string("hello");
-std::cout &lt;&lt; value.as&lt;std::string&gt;().c_str() &lt;&lt; std::endl;</code></pre>
-
-  <p><code>dynamic</code> can also be used inside standard containers:</p>
-<pre><code>std::vector&lt;dynamic&gt; values = { 42, 3.14f, "hello", true };
-
-for (const auto&amp; value : values) {
-    if (value.is&lt;int&gt;())
-        std::cout &lt;&lt; "int: " &lt;&lt; value.as&lt;int&gt;() &lt;&lt; std::endl;
-    else if (value.is&lt;float&gt;())
-        std::cout &lt;&lt; "float: " &lt;&lt; value.as&lt;float&gt;() &lt;&lt; std::endl;
-    else if (value.is&lt;const char*&gt;())
-        std::cout &lt;&lt; "string: " &lt;&lt; value.as&lt;const char*&gt;() &lt;&lt; std::endl;
-    else if (value.is&lt;bool&gt;())
-        std::cout &lt;&lt; "bool: " &lt;&lt; value.as&lt;bool&gt;() &lt;&lt; std::endl;
+int main() {
+    work();
+    // prints open
+    // prints use
+    // prints save
+    // prints close
 }</code></pre>
+<p>A <code>defer</code> block cannot contain a <code>return</code>, or a <code>break</code> or <code>goto</code> that leaves it. An exception thrown while it runs because of another one ends the program, as in a destructor.</p>
+<h2 id="interpolated-strings">Interpolated strings</h2>
+<p><code>$"…"</code> builds a <code>std::string</code>. Braces contain any expression, optionally followed by a format.</p>
+<pre><code class="language-cpp">int main() {
+    std::string name = "Ann";
+    int score = 42;
+    double ratio = 0.1234;
+    std::cout &lt;&lt; $"{name}: {score + 1} points\n";      // prints Ann: 43 points
+    std::cout &lt;&lt; $"{ratio:.2f} {ratio:.1%} {score:05} {255:x}\n"; // prints 0.12 12.3% 00042 ff
+    std::cout &lt;&lt; $"[{name:&gt;6}] [{name:*^7}] {{braces}}\n";         // prints [   Ann] [**Ann**] {braces}
+}</code></pre>
+<p>Any type that <code>std::ostream</code> can print is accepted. The format is that of <code>std::format</code>: fill and alignment (<code>&lt;</code>, <code>^</code>, <code>&gt;</code>), sign, <code>#</code>, <code>0</code>, width, precision and type. A conditional needs parentheses because of its colon: <code>{(a &gt; 0 ? "yes" : "no")}</code>.</p>
+<h2 id="dynamic">dynamic</h2>
+<p>A <code>dynamic</code> holds a value of any copyable type, known at run time.</p>
+<pre><code class="language-cpp">int main() {
+    dynamic value = 42;
+    std::cout &lt;&lt; value + 1 &lt;&lt; "\n";                 // prints 43
+    value = std::string("hello");                   // another type
+    std::cout &lt;&lt; value.is&lt;std::string&gt;() &lt;&lt; "\n";   // prints 1
+    std::cout &lt;&lt; value.as&lt;std::string&gt;().size() &lt;&lt; "\n"; // prints 5
 
-  <div class="note">Calling <code>as&lt;T&gt;()</code> with a type that does not match the stored value results in a runtime error (<code>std::bad_any_cast</code>).</div>
-  <p><code>dynamic</code> is compiled to <code>std::DynamicValue</code>, so the <a href="#runtime">runtime</a> must be part of your build.</p>
-
-  <h3>Pattern matching <small>(Testing Phase)</small></h3>
-  <p>A <code>match</code> statement handles a <code>dynamic</code> value according to its runtime type. Inside each branch, <code>value</code> is already treated as the corresponding type.</p>
-<pre><code>void Show(dynamic value)
-{
-    match value
-    {
-        int:
-            std::cout &lt;&lt; "Integer: " &lt;&lt; value &lt;&lt; std::endl;
-
-        float:
-            std::cout &lt;&lt; "Float: " &lt;&lt; value &lt;&lt; std::endl;
-
-        const char*:
-            std::cout &lt;&lt; "String: " &lt;&lt; value &lt;&lt; std::endl;
-
-        default:
-            std::cout &lt;&lt; "Unknown type" &lt;&lt; std::endl;
+    std::vector&lt;dynamic&gt; list = {1, 2.5, "three", true};
+    for (const auto&amp; item : list) std::cout &lt;&lt; item &lt;&lt; " "; // prints 1 2.5 three true
+}</code></pre>
+<table>
+<tr><th>Member</th><th></th></tr>
+<tr><td><code>is&lt;T&gt;()</code></td><td>is it exactly a <code>T</code>?</td></tr>
+<tr><td><code>as&lt;T&gt;()</code></td><td>the <code>T</code> itself; throws <code>std::bad_any_cast</code> when it is another type</td></tr>
+<tr><td><code>get_if&lt;T&gt;()</code></td><td>pointer to the <code>T</code>, or <code>nullptr</code></td></tr>
+<tr><td><code>to&lt;T&gt;()</code></td><td>converted: numbers to one another, anything printable to <code>std::string</code></td></tr>
+<tr><td><code>is_number()</code>, <code>is_string()</code>, <code>has_value()</code></td><td></td></tr>
+<tr><td><code>to_string()</code></td><td>text of the value</td></tr>
+</table>
+<p>Arithmetic (<code>+ - * /</code>), comparisons and <code>&lt;&lt;</code> work on the held values and throw <code>std::runtime_error</code> when they make no sense (<code>dynamic(1) + "a"</code>). A string literal is held as a <code>const char*</code>.</p>
+<h2 id="match">match</h2>
+<p><code>match</code> chooses according to the type or the value of an expression. The first case that fits is taken, and only that one: there is no fall-through.</p>
+<pre><code class="language-cpp">std::string describe(dynamic value) {
+    match value {
+        case 0: return "zero";
+        case 1, 2, 3: return "a few";
+        case 4 ... 99: return "many";
+        int if (value &lt; 0): return "negative";
+        int: return "integer " + std::to_string(value);  // value is an int here
+        float, double: return $"half is {value / 2}";
+        std::string: return "text of " + std::to_string(value.size());
+        default: return "?";
     }
 }
 
-int main()
-{
-    std::vector&lt;dynamic&gt; values = { 42, 3.14f, "hello" };
-
-    for (const auto&amp; value : values)
-        Show(value);
-
-    return 0;
+int main() {
+    std::cout &lt;&lt; describe(2) &lt;&lt; "\n";                 // prints a few
+    std::cout &lt;&lt; describe(50) &lt;&lt; "\n";                // prints many
+    std::cout &lt;&lt; describe(-5) &lt;&lt; "\n";                // prints negative
+    std::cout &lt;&lt; describe(100) &lt;&lt; "\n";               // prints integer 100
+    std::cout &lt;&lt; describe(2.5) &lt;&lt; "\n";               // prints half is 1.25
+    std::cout &lt;&lt; describe(std::string("abc")) &lt;&lt; "\n"; // prints text of 3
 }</code></pre>
-  <ul>
-    <li>The matched value must be a <strong>simple variable</strong> (not an expression).</li>
-    <li>Each case is a type followed by <code>:</code>; <code>default:</code> or <code>_:</code> is the fallback. At least one case is required (maximum 128).</li>
-    <li><code>match</code> is lowered to an <code>if / else if</code> chain using <code>is&lt;T&gt;()</code> and <code>as&lt;T&gt;()</code>.</li>
-  </ul>
+<table>
+<tr><th>Pattern</th><th>Matches</th></tr>
+<tr><td><code>int</code>, <code>std::string</code>, <code>Circle</code></td><td>that type; the matched variable has it inside the case</td></tr>
+<tr><td><code>float, double</code></td><td>one of these types; the case is compiled for each</td></tr>
+<tr><td><code>case 1</code>, <code>case Color::Red</code>, <code>"text"</code></td><td>an equal value (<code>case</code> is optional before a literal)</td></tr>
+<tr><td><code>case 1, 2</code></td><td>one of the values</td></tr>
+<tr><td><code>case 4 ... 9</code></td><td>a value of the range, both ends included</td></tr>
+<tr><td><code>pattern if (condition)</code></td><td>the pattern, when the condition holds too</td></tr>
+<tr><td><code>default</code> or <code>_</code></td><td>anything; must be last</td></tr>
+</table>
+<p>Types can be tested on a <code>dynamic</code>, a <code>std::any</code>, a <code>std::variant</code>, and on references or pointers to polymorphic classes:</p>
+<pre><code class="language-cpp">struct Shape { virtual ~Shape() = default; };
+struct Circle : Shape { double radius = 1; };
+struct Square : Shape { double side = 2; };
 
-  <h3>JSON, XML, and Other Data Formats</h3>
-  <p>Native facilities for manipulating common data formats (JSON, XML, etc.) directly from the language.</p>
+double area(const Shape&amp; shape) {
+    match shape {
+        Circle: return 3.0 * shape.radius * shape.radius;
+        Square: return shape.side * shape.side;
+        default: return 0;
+    }
+}
 
-  <h3>Null Safety</h3>
-  <p>The idea is to turn a null check followed by a call into a safe-navigation call:</p>
-<pre><code>if (player) player-&gt;update();   // today
-player?-&gt;update();              // planned</code></pre>
+int main() {
+    std::cout &lt;&lt; area(Square()) &lt;&lt; "\n"; // prints 4
+}</code></pre>
+<p>With <code>=&gt;</code>, <code>match</code> is an expression. <code>as</code> names the value when it is not a simple variable. When nothing matches, the expression throws <code>std::runtime_error</code>.</p>
+<pre><code class="language-cpp">int roll() { return 6; }
 
-  <h3>Automatic Serialization</h3>
-  <p>The <code>@serializable</code> decorator will automatically generate serialization and deserialization for a class.</p>
-<pre><code>@serializable
-class Config {
+int main() {
+    std::string text = match roll() as n {
+        case 6 =&gt; "win";
+        int if (n &gt; 3) =&gt; "good";
+        default =&gt; "bad";
+    };
+    std::cout &lt;&lt; text &lt;&lt; "\n"; // prints win
+}</code></pre>
+<p><code>break</code> and <code>continue</code> inside a case belong to the enclosing loop.</p>
+<h2 id="null-safety">Null safety</h2>
+<p><code>?-&gt;</code> accesses a member only when the pointer is not null. <code>??</code> gives a value to use instead.</p>
+<pre><code class="language-cpp">struct Weapon { int damage = 7; };
+struct Player {
+    Weapon* weapon = nullptr;
+    void update() { std::cout &lt;&lt; "updated\n"; }
+};
+
+int main() {
+    Weapon axe;
+    Player ann;
+    Player* some = &amp;ann;
+    Player* none = nullptr;
+
+    some?-&gt;update();                                      // prints updated
+    none?-&gt;update();                                      // nothing
+    std::cout &lt;&lt; (none?-&gt;weapon?-&gt;damage ?? 1) &lt;&lt; "\n";   // prints 1
+    some?-&gt;weapon = &amp;axe;                                 // skipped when null
+    std::cout &lt;&lt; (some?-&gt;weapon?-&gt;damage ?? 1) &lt;&lt; "\n";   // prints 7
+
+    std::optional&lt;int&gt; missing;
+    int value = missing ?? 10;
+    std::cout &lt;&lt; value &lt;&lt; "\n";                           // prints 10
+}</code></pre>
+<ul>
+<li><code>?-&gt;</code> works on raw and smart pointers. A chain stops at the first null. Without <code>??</code>, the result is then the default value of the member type (<code>0</code>, <code>""</code>, <code>nullptr</code>…).</li>
+<li><code>a ?? b</code> accepts pointers, <code>std::optional</code>, <code>dynamic</code> and <code>?-&gt;</code> chains. <code>b</code> is only computed when needed; it can be a <code>throw</code>.</li>
+<li><code>??</code> binds less tightly than <code>+</code> and more tightly than comparisons and <code>&lt;&lt;</code>.</li>
+</ul>
+<h2 id="custom-decorators">Custom decorators</h2>
+<p>A decorator wraps functions. <code>func</code> is the decorated function.</p>
+<pre><code class="language-cpp">void @log(const std::string&amp; name, int level = 1) -&gt; func(...) {
+    std::cout &lt;&lt; std::string(level, '&gt;') &lt;&lt; " " &lt;&lt; name &lt;&lt; "\n";
+    func(...);
+    std::cout &lt;&lt; "done\n";
+}
+
+@log("adding", level=2)
+int add(int a, int b) { return a + b; }
+
+int main() {
+    int sum = add(1, 2);
+    // prints &gt;&gt; adding
+    // prints done
+    std::cout &lt;&lt; sum &lt;&lt; "\n"; // prints 3
+}</code></pre>
+<ul>
+<li><code>func(...)</code> accepts any signature and forwards the arguments. <code>func(int a)</code> is for functions with exactly these parameters, which the decorator can then use and change.</li>
+<li>A <code>void</code> decorator keeps the result of the function. To compute the result, give the decorator a return type, or <code>auto</code>, and use <code>return</code>.</li>
+<li>Several decorators can be stacked: the first one written is the outermost.</li>
+<li>They apply to functions and methods that have a body: static, virtual, <code>const</code>, templates, defined in or out of the class.</li>
+<li>They can be templates and belong to namespaces.</li>
+</ul>
+<pre><code class="language-cpp">namespace tools {
+    template &lt;class Error&gt;
+    auto @retry(int attempts) -&gt; func(...) {
+        for (int i = 1; i &lt; attempts; ++i) {
+            try { return func(...); } catch (const Error&amp;) {}
+        }
+        return func(...);
+    }
+}
+
+int calls = 0;
+
+@tools::retry&lt;std::runtime_error&gt;(3)
+int unstable() {
+    if (++calls &lt; 3) throw std::runtime_error("again");
+    return calls;
+}
+
+int @twice() -&gt; func(int x) { return func(x) + func(x); }
+@twice int next(int x) { return x + 1; }
+
+int main() {
+    std::cout &lt;&lt; unstable() &lt;&lt; "\n"; // prints 3
+    std::cout &lt;&lt; next(4) &lt;&lt; "\n";    // prints 10
+}</code></pre>
+<h2 id="reflection">Reflection</h2>
+<p><code>@register</code> makes a class known by name at run time; <code>@exposed</code> does the same for its public fields, properties, methods and operators.</p>
+<pre><code class="language-cpp">@register class Enemy {
 public:
-    int width;
-    int height;
+    @exposed int health = 10;
+    @exposed int hit(int damage, int times = 1) { health -= damage * times; return health; }
+    virtual ~Enemy() = default;
+};
+@register class Boss : public Enemy {
+public:
+    @exposed std::string title = "boss";
+};
+
+int main() {
+    std::string type = "Boss";                          // read from a file, typed by the user…
+    std::unique_ptr&lt;Enemy&gt; enemy = stde::factory_unique&lt;Enemy&gt;(type);
+
+    enemy-&gt;get_member("health") = 50;                   // write
+    int health = enemy-&gt;get_member("health");           // read
+    std::cout &lt;&lt; health &lt;&lt; "\n";                        // prints 50
+    std::cout &lt;&lt; enemy-&gt;get_member("hit")(5, 2).as&lt;int&gt;() &lt;&lt; "\n"; // prints 40
+    std::cout &lt;&lt; enemy-&gt;get_member("title").as&lt;std::string&gt;() &lt;&lt; "\n"; // prints boss
+}</code></pre>
+<table>
+<tr><td><code>stde::factory_new("A")</code></td><td>new object, converted to the pointer it is assigned to</td></tr>
+<tr><td><code>new stde::factory_find("A")()</code></td><td>the same, in the style of <code>new A()</code></td></tr>
+<tr><td><code>stde::factory_unique&lt;Base&gt;("A")</code></td><td>the same in a <code>std::unique_ptr&lt;Base&gt;</code></td></tr>
+<tr><td><code>object.get_member("x")</code></td><td>member of the real class of the object, inherited ones included</td></tr>
+<tr><td><code>stde::is_registered("A")</code></td><td></td></tr>
+<tr><td><code>stde::class_names()</code></td><td>names of all the registered classes</td></tr>
+<tr><td><code>stde::member_names("A")</code></td><td>names of the exposed members</td></tr>
+</table>
+<p>Names include the namespace: <code>"game::Boss"</code>. Values are converted (<code>int</code> to <code>double</code>…). An unknown class or member, a wrong type, a <code>const</code> field or a null object throws <code>std::runtime_error</code>. A class needs a default constructor to be created by name. Class templates cannot be registered.</p>
+<h2 id="enums">Enums</h2>
+<p>Enums can be converted to and from their names, without any declaration.</p>
+<pre><code class="language-cpp">enum class Color { Red, Green = 4, Blue };
+
+int main() {
+    std::cout &lt;&lt; stde::enum_to_string(Color::Green) &lt;&lt; "\n";                   // prints Green
+    Color blue = stde::string_to_enum&lt;Color&gt;("Blue");
+    Color other = stde::enum_parse&lt;Color&gt;("Pink") ?? Color::Red;
+    std::cout &lt;&lt; (int)blue &lt;&lt; (int)other &lt;&lt; stde::enum_count&lt;Color&gt;() &lt;&lt; "\n"; // prints 503
+    for (Color c : stde::enum_values&lt;Color&gt;()) std::cout &lt;&lt; (int)c &lt;&lt; " "; // prints 0 4 5
+}</code></pre>
+<table>
+<tr><td><code>enum_to_string(value)</code></td><td>name; throws for a value that has none</td></tr>
+<tr><td><code>string_to_enum&lt;E&gt;(name)</code></td><td>value; throws for an unknown name</td></tr>
+<tr><td><code>enum_parse&lt;E&gt;(name)</code></td><td><code>std::optional&lt;E&gt;</code></td></tr>
+<tr><td><code>enum_names&lt;E&gt;()</code>, <code>enum_values&lt;E&gt;()</code>, <code>enum_count&lt;E&gt;()</code></td><td>in declaration order</td></tr>
+<tr><td><code>enum_has_value(value)</code>, <code>enum_has_name&lt;E&gt;(name)</code></td><td></td></tr>
+<tr><td><code>get_enum_info&lt;E&gt;()</code></td><td>the whole description</td></tr>
+</table>
+<p>All are in <code>stde::</code>. cxxe registers the enums it sees in a file that uses these functions. <code>@register</code> on the enum does it explicitly, for example when the functions are only called from another file.</p>
+<h2 id="serialization">Serialization</h2>
+<p><code>@serializable</code> makes a class convertible to and from JSON.</p>
+<pre><code class="language-cpp">#include &lt;json&gt;
+
+enum class Mode { Easy, Hard };
+
+@serializable struct Settings {
+    int width = 800;
+    Mode mode = Mode::Easy;
+    std::vector&lt;std::string&gt; recent;
+};
+
+int main() {
+    Settings settings;
+    settings.mode = Mode::Hard;
+    settings.recent = {"a", "b"};
+    std::cout &lt;&lt; stde::to_json(settings) &lt;&lt; "\n"; // prints {"width":800,"mode":"Hard","recent":["a","b"]}
+
+    auto loaded = stde::from_json&lt;Settings&gt;(stde::Json::parse("{\"width\": 1024}"));
+    std::cout &lt;&lt; loaded.width &lt;&lt; stde::enum_to_string(loaded.mode) &lt;&lt; "\n"; // prints 1024Easy
+}</code></pre>
+<p>All the non-static fields are included, private and inherited ones too (the base class must be <code>@serializable</code>). See <a href="#json"><code>&lt;json&gt;</code></a> for the supported types.</p>
+<h2 id="lifecycle-decorators">Lifecycle decorators</h2>
+<p>They document the evolution of an API, on any declaration.</p>
+<pre><code class="language-cpp">@deprecated("use load_v2") int load() { return 1; }  // the C++ compiler warns when it is used
+@since("1.2") int load_v2() { return 2; }            // documentation, shown by the editor
+@experimental("the result may change") int fast_load() { return 3; }
+
+struct Point {
+    @deprecated int abscissa = 0;
+    @since("2.0") int x = 0;
 };</code></pre>
+<p>Using an <code>@experimental</code> element also gives a warning, unless <code>CXXE_ALLOW_EXPERIMENTAL</code> is defined (<code>-DCXXE_ALLOW_EXPERIMENTAL</code>).</p>
+<h2 id="headers">Headers</h2>
+<p>Put declarations that use these features in a <code>.hppe</code> file and include it from <code>.cppe</code> files. cxxe translates <code>player.hppe</code> to <code>player.hpp</code> and redirects the <code>#include</code>. Properties, named arguments and decorators then work across files.</p>
+<pre><code class="language-cpp">// player.hppe
+#pragma once
+class Player {
+public:
+    int score = 0;
+    property score { get { return score; } set { score = value &lt; 0 ? 0 : value; } }
+    void move(int dx, int dy = 0);
+};
 
-  <h2 id="resources">Resources</h2>
-  <ul>
-    <li><a href="./CxxExtended_Language_Guide_v6.pdf" target="_blank" rel="noopener noreferrer">C++Extended Language Guide v6 (PDF)</a>: the current guide.</li>
-    <li><a href="./CxxExtended_Language_Guide_v3.pdf" target="_blank" rel="noopener noreferrer">C++Extended Language Guide v3 (PDF)</a>: previous version, kept for reference.</li>
-    <li><a href="./features.md">features.md</a>: roadmap (release goals, concepts, implemented features, standard library).</li>
-    <li><a href="./CXXE_LANGUAGE_SERVER.md">CXXE_LANGUAGE_SERVER.md</a>: language server design and validation.</li>
-    <li><a href="https://github.com/oscar-soirey/cxx-Extended" target="_blank" rel="noopener noreferrer">Source code on GitHub</a> and its <a href="https://github.com/oscar-soirey/cxx-Extended/releases" target="_blank" rel="noopener noreferrer">releases</a>.</li>
-  </ul>
+// main.cppe
+#include "player.hppe"
 
-  <h2 id="notes">Notes and Limitations</h2>
-  <ul>
-    <li>The examples in this documentation illustrate the syntax; the exact names of functions in the <code>std</code> library may vary between versions.</li>
-    <li>An <code>@exposed</code> member must be <code>public</code>.</li>
-    <li>Features marked as “Concept” are not implemented yet.</li>
-    <li>Features that rely on the runtime (<code>@register</code>, reflection, enums, <code>dynamic</code>, <code>match</code>) need <code>cxxe_runtime.hpp</code> and C++17 (<code>std::any</code>).</li>
-    <li><code>match</code> only accepts a simple variable as its value.</li>
-    <li>Properties require a backing variable with the exact same name in the same type.</li>
-    <li>The language server is not a full C++ semantic engine; it focuses on C++Extended syntax.</li>
-  </ul>
+int main() {
+    Player p;
+    p.score = -5;
+    p.move(dy=2, dx=1);
+}</code></pre>
+<p><code>cxxe build</code> and the CMake functions translate the headers automatically.</p>
+<h2 id="notes">Notes</h2>
+<ul>
+<li><code>dynamic</code> is a reserved type name, except where the code declares something called <code>dynamic</code>. The other words (<code>property</code>, <code>match</code>, <code>defer</code>, <code>as</code>…) are only special where they start one of these constructs, and remain usable as names.</li>
+<li>The code of a macro (<code>#define</code>) is not translated.</li>
+<li>cxxe does not evaluate <code>#if</code>: both branches are read.</li>
+<li>The generated code needs C++17 or later.</li>
+<li>Signals (<code>signal: variable { … }</code>) were abandoned. Use a property with an <a href="#event"><code>&lt;event&gt;</code></a>.</li>
+</ul>
+
+<h1 id="standard-library">Standard library</h1>
+<p>Headers shipped with cxxe, on top of the C++ standard library. Everything is in the namespace <code>stde</code>. They are found without any <code>-I</code> option.</p>
+<table>
+<tr><th>Header</th><th></th></tr>
+<tr><td><a href="#json"><code>&lt;json&gt;</code></a></td><td>JSON values, files, <code>@serializable</code> classes</td></tr>
+<tr><td><a href="#text"><code>&lt;text&gt;</code></a></td><td>split, join, trim, parse…</td></tr>
+<tr><td><a href="#file"><code>&lt;file&gt;</code></a></td><td>read and write whole files</td></tr>
+<tr><td><a href="#event"><code>&lt;event&gt;</code></a></td><td>call functions when something happens</td></tr>
+<tr><td><a href="#ioutput"><code>&lt;ioutput&gt;</code></a></td><td>redirect everything a program prints</td></tr>
+<tr><td><a href="#dynamic_list"><code>&lt;dynamic_list&gt;</code></a></td><td>list of values of different types</td></tr>
+<tr><td><a href="#stopwatch"><code>&lt;stopwatch&gt;</code></a></td><td>measure time</td></tr>
+</table>
+<p>They are ordinary C++17 headers and can also be included from <code>.cpp</code> files, with <code>Compiler/stde</code> in the include path. <code>&lt;json&gt;</code> and <code>&lt;dynamic_list&gt;</code> also need the <a href="#runtime">runtime</a>.</p>
+<h2 id="json">json</h2>
+<pre><code class="language-cpp">#include &lt;json&gt;
+
+int main() {
+    stde::Json json = stde::Json::parse("{\"name\": \"Ann\", \"scores\": [1, 2.5]}");
+    std::cout &lt;&lt; json["name"].as_string() &lt;&lt; " " &lt;&lt; json["scores"][1].as_double() &lt;&lt; "\n"; // prints Ann 2.5
+
+    json["level"] = 3;                 // adds the key
+    json["scores"].push(4);
+    json["tags"] = stde::Json::array({"a", nullptr, true});
+    std::cout &lt;&lt; json.dump() &lt;&lt; "\n";  // prints {"name":"Ann","scores":[1,2.5,4],"level":3,"tags":["a",null,true]}
+}</code></pre>
+<table>
+<tr><th><code>stde::Json</code></th><th></th></tr>
+<tr><td><code>Json::parse(text)</code></td><td>throws <code>stde::JsonError</code> with the line and column</td></tr>
+<tr><td><code>Json::try_parse(text)</code></td><td><code>std::optional&lt;Json&gt;</code></td></tr>
+<tr><td><code>Json::object({{"a", 1}})</code>, <code>Json::array({1, 2})</code></td><td>build a value</td></tr>
+<tr><td><code>dump()</code>, <code>dump(2)</code></td><td>text on one line, or indented</td></tr>
+<tr><td><code>json["key"]</code>, <code>json[0]</code></td><td>element; the key is added when the object is not <code>const</code></td></tr>
+<tr><td><code>find("key")</code></td><td>pointer to the value, or <code>nullptr</code></td></tr>
+<tr><td><code>contains</code>, <code>erase</code>, <code>push</code>, <code>size</code></td><td></td></tr>
+<tr><td><code>as_bool</code>, <code>as_integer</code>, <code>as_double</code>, <code>as_string</code>, <code>as_array</code>, <code>as_object</code></td><td>typed value; throw <code>JsonError</code> on another type</td></tr>
+<tr><td><code>get&lt;T&gt;()</code></td><td>any type <code>from_json</code> supports</td></tr>
+<tr><td><code>is_null</code>, <code>is_bool</code>, <code>is_integer</code>, <code>is_number</code>, <code>is_string</code>, <code>is_array</code>, <code>is_object</code></td><td></td></tr>
+</table>
+<p>Objects keep the order of their keys.</p>
+<p><code>stde::to_json(value)</code> and <code>stde::from_json&lt;T&gt;(json)</code> convert:</p>
+<ul>
+<li>numbers, <code>bool</code>, strings, enums (by name);</li>
+<li><code>std::vector</code>, <code>list</code>, <code>deque</code>, <code>set</code>, <code>array</code>, C arrays;</li>
+<li>maps with string keys, <code>std::pair</code>;</li>
+<li><code>std::optional</code>, <code>std::unique_ptr</code>, <code>std::shared_ptr</code> (<code>null</code> when empty);</li>
+<li><a href="#serialization"><code>@serializable</code></a> classes.</li>
+</ul>
+<p>When reading a class, unknown keys are ignored and missing ones keep the default of the field. <code>stde::read_json(json, object)</code> updates an existing object. Errors give the path of the field.</p>
+<p>For another type, specialize <code>stde::JsonConverter</code>:</p>
+<pre><code class="language-cpp">#include &lt;json&gt;
+
+struct Color { int r, g, b; };
+
+template &lt;&gt; struct stde::JsonConverter&lt;Color&gt; {
+    static Json write(const Color&amp; c) { return Json::array({c.r, c.g, c.b}); }
+    static void read(const Json&amp; json, Color&amp; c) {
+        c = {json[0].get&lt;int&gt;(), json[1].get&lt;int&gt;(), json[2].get&lt;int&gt;()};
+    }
+};
+
+int main() {
+    std::cout &lt;&lt; stde::to_json(std::vector&lt;Color&gt;{{1, 2, 3}}) &lt;&lt; "\n"; // prints [[1,2,3]]
+}</code></pre>
+<h2 id="text">text</h2>
+<pre><code class="language-cpp">#include &lt;text&gt;
+
+int main() {
+    for (const auto&amp; part : stde::split("a,b,c", ",")) std::cout &lt;&lt; part &lt;&lt; ";";
+    std::cout &lt;&lt; stde::join(std::vector&lt;int&gt;{1, 2, 3}, " + ") &lt;&lt; "\n"; // prints a;b;c;1 + 2 + 3
+    std::cout &lt;&lt; stde::parse&lt;int&gt;(" 42 ") ?? 0 &lt;&lt; "\n";                // prints 42
+    std::cout &lt;&lt; stde::parse&lt;int&gt;("4x") ?? -1 &lt;&lt; "\n";                 // prints -1
+}</code></pre>
+<table>
+<tr><td><code>split(text, separator)</code></td><td>pieces, empty ones included</td></tr>
+<tr><td><code>split_words(text)</code>, <code>split_lines(text)</code></td><td></td></tr>
+<tr><td><code>join(range, separator)</code></td><td>any elements that can be printed</td></tr>
+<tr><td><code>trim</code>, <code>trim_start</code>, <code>trim_end</code></td><td>a <code>std::string_view</code> of the text; optional second argument: characters to remove</td></tr>
+<tr><td><code>starts_with</code>, <code>ends_with</code>, <code>contains</code></td><td></td></tr>
+<tr><td><code>replace_all(text, from, to)</code>, <code>repeat(text, n)</code></td><td></td></tr>
+<tr><td><code>to_lower</code>, <code>to_upper</code></td><td>ASCII letters</td></tr>
+<tr><td><code>parse&lt;T&gt;(text)</code></td><td><code>std::optional</code> number; the whole text must be a number that fits</td></tr>
+</table>
+<h2 id="file">file</h2>
+<pre><code class="language-cpp">#include &lt;file&gt;
+
+int main() {
+    const auto path = std::filesystem::temp_directory_path() / "cxxe-doc.txt";
+    defer std::filesystem::remove(path);
+    stde::write_text(path, "one\ntwo\n");
+    stde::append_text(path, "three");
+    std::cout &lt;&lt; stde::read_lines(path).size() &lt;&lt; "\n";              // prints 3
+    std::cout &lt;&lt; stde::try_read_text("missing.txt") ?? "nothing" &lt;&lt; "\n"; // prints nothing
+}</code></pre>
+<p><code>read_text</code>, <code>read_lines</code>, <code>write_text</code> and <code>append_text</code> throw <code>std::runtime_error</code> with the path and the reason. <code>try_read_text</code> returns a <code>std::optional</code>.</p>
+<h2 id="event">event</h2>
+<pre><code class="language-cpp">#include &lt;event&gt;
+
+class Player {
+public:
+    stde::Event&lt;int&gt; on_score;
+    int score = 0;
+    property score {
+        get { return score; }
+        set { score = value; on_score(score); }
+    }
+};
+
+int main() {
+    Player player;
+    auto connection = player.on_score.subscribe([](int score) { std::cout &lt;&lt; $"score {score}\n"; });
+    player.score += 10;        // prints score 10
+    connection.disconnect();
+    player.score = 0;          // nobody is called
+}</code></pre>
+<p>The subscription ends when the <code>stde::Connection</code> is destroyed: keep it as long as needed, or call <code>connection.detach()</code> to keep the subscription for the life of the event. Subscribers may subscribe or disconnect while the event is calling them. An event is not thread-safe.</p>
+<h2 id="ioutput">ioutput</h2>
+<p>Redirects <code>std::cout</code>, <code>printf</code>, <code>std::print</code>, and what C libraries and child processes write on the standard output.</p>
+<pre><code class="language-cpp">#include &lt;ioutput&gt;
+
+class Console : public stde::IOutput {
+public:
+    std::string content;
+    void write(std::string_view text) override { content += text; }
+};
+
+int main() {
+    Console console;
+    {
+        stde::OutputRedirection redirection(console);
+        std::printf("a");
+        std::cout &lt;&lt; "b";
+    } // the normal output is back
+    std::cout &lt;&lt; "received " &lt;&lt; console.content &lt;&lt; "\n"; // prints received ab
+
+    std::string text = stde::capture_output([] { std::puts("hello"); });
+    std::cout &lt;&lt; text.size() &lt;&lt; "\n"; // prints 6
+}</code></pre>
+<table>
+<tr><td><code>IOutput</code></td><td>interface: <code>write(std::string_view)</code>, and optionally <code>flush()</code></td></tr>
+<tr><td><code>StringOutput</code></td><td>keeps the text (<code>str()</code>, <code>clear()</code>)</td></tr>
+<tr><td><code>FileOutput(path, append)</code></td><td>writes to a file</td></tr>
+<tr><td><code>CallbackOutput(function)</code></td><td>calls a function</td></tr>
+<tr><td><code>TeeOutput{&amp;a, &amp;b}</code></td><td>several outputs</td></tr>
+<tr><td><code>OutputRedirection(output, stream)</code></td><td>redirects <code>OutputStream::Out</code> (default) or <code>OutputStream::Err</code> until destroyed</td></tr>
+<tr><td><code>redirection.flush()</code></td><td>waits until everything printed has been received</td></tr>
+<tr><td><code>redirection.original()</code></td><td><code>FILE*</code> of the real output</td></tr>
+<tr><td><code>capture_output(function)</code></td><td>everything the function prints</td></tr>
+</table>
+<p><code>write</code> is called from another thread: protect the data it shares with the rest of the program, or read it after <code>flush()</code> or the end of the redirection.</p>
+<h2 id="dynamic_list">dynamic_list</h2>
+<pre><code class="language-cpp">#include &lt;dynamic_list&gt;
+
+int main() {
+    stde::DynamicList list = {42, "hello", 3.5, 8};
+    list.push(std::string("world"));
+    int total = 0;
+    for (int n : list.of&lt;int&gt;()) total += n;                   // only the ints
+    std::cout &lt;&lt; total &lt;&lt; " " &lt;&lt; list.at&lt;double&gt;(2) &lt;&lt; "\n";   // prints 50 3.5
+    list.remove&lt;int&gt;();
+    std::cout &lt;&lt; list.size() &lt;&lt; "\n";                          // prints 3
+}</code></pre>
+<p><code>push</code>, <code>pop</code>, <code>insert</code>, <code>erase</code>, <code>clear</code>, <code>size</code>, <code>empty</code>, <code>[]</code>, <code>at(i)</code>, <code>at&lt;T&gt;(i)</code>, <code>of&lt;T&gt;()</code> (copies), <code>each&lt;T&gt;(function)</code> (references), <code>count&lt;T&gt;()</code>, <code>contains&lt;T&gt;()</code>, <code>remove&lt;T&gt;()</code>. The elements are <a href="#dynamic"><code>dynamic</code></a> values: loop over them with <code>match</code>.</p>
+<h2 id="stopwatch">stopwatch</h2>
+<pre><code class="language-cpp">#include &lt;stopwatch&gt;
+
+int main() {
+    stde::Stopwatch watch;                                  // starts now
+    double seconds = stde::measure([] { /* work */ });
+    double frame = watch.restart();                         // seconds since the start
+    return seconds &gt;= 0 &amp;&amp; frame &gt;= 0 &amp;&amp; watch.milliseconds() &gt;= 0 ? 0 : 1;
+}</code></pre>
+
+<h1 id="language-server">Language server</h1>
+<p><code>cxxe-language-server</code> brings C++Extended to any editor that supports the <a href="https://microsoft.github.io/language-server-protocol/">Language Server Protocol</a>. It talks over its standard input and output.</p>
+<p>It is built from the modules of the compiler, so its errors are exactly those of <code>cxxe</code>. For the errors of C++ itself, it can compile the generated code with g++ or clang++ on save, and shows the result in the <code>.cppe</code> file.</p>
+<h2 id="features">Features</h2>
+<ul>
+<li>Errors while typing; C++ errors on save.</li>
+<li>Completion: members, properties, <code>Type::</code>, argument names (<code>name=</code>), decorators, <code>stde::</code> functions. Help on the parameters of a call.</li>
+<li>Hover, go to definition (also in headers), references, renaming (including the argument names at the calls), outline, workspace symbols, links on <code>#include</code>.</li>
+<li>Semantic highlighting.</li>
+<li><code>cxxe/generatedCpp</code>: the C++ generated for an open document. It is a request specific to this server: <code>{textDocument: {uri}}</code> gives <code>{ok, text}</code>.</li>
+</ul>
+<p>It is not a complete C++ analysis like clangd: it knows the declarations of the project files, not the whole standard library.</p>
+<h2 id="building">Building</h2>
+<pre><code class="language-sh">cmake -S Tools/Ls -B build-ls &amp;&amp; cmake --build build-ls</code></pre>
+<p><code>Tools/Ls/build.sh</code> (Linux, macOS) and <code>Tools\Ls\Build.bat</code> (Windows, MinGW) also copy the server into the VS Code extension.</p>
+<h2 id="using-it-in-an-editor">Using it in an editor</h2>
+<p>Start <code>cxxe-language-server</code> for the files <code>.cppe</code> and <code>.hppe</code>. Settings are passed in <code>initializationOptions</code>:</p>
+<table>
+<tr><th>Option</th><th></th></tr>
+<tr><td><code>compilerPath</code></td><td>path of <code>cxxe</code>; the standard headers are next to it</td></tr>
+<tr><td><code>includePaths</code></td><td>include directories</td></tr>
+<tr><td><code>cppCompiler</code></td><td>compiler of the check on save, for example <code>g++</code>; empty disables it</td></tr>
+<tr><td><code>cppStandard</code></td><td><code>c++20</code> by default</td></tr>
+<tr><td><code>cppCheck</code></td><td><code>onSave</code> or <code>off</code></td></tr>
+</table>
+<p>For Neovim 0.11 and later:</p>
+<pre><code class="language-lua">vim.filetype.add({ extension = { cppe = "cxxe", hppe = "cxxe" } })
+vim.lsp.config("cxxe", {
+  cmd = { "cxxe-language-server" },
+  filetypes = { "cxxe" },
+  root_markers = { "CMakeLists.txt", ".git" },
+  init_options = { compilerPath = vim.fn.exepath("cxxe"), cppCompiler = "g++" },
+})
+vim.lsp.enable("cxxe")</code></pre>
+<h2 id="code">Code</h2>
+<p>The sources are in <code>Tools/Ls/Src</code>: <code>Main.c</code> (requests), <code>Analysis.c</code> (documents and errors), <code>Symbols.c</code> and <code>Index.c</code> (declarations of the project), <code>Requests.c</code> (answers), <code>Protocol.c</code> and <code>Json.c</code>. The tests drive the server as an editor does: <code>python3 Tests/language-server/run_lsp_tests.py</code>.</p>
+<!-- /content -->
 </main>
 
 
@@ -742,7 +915,8 @@ public:
   }
 
   function highlightCpp(root) {
-    root.querySelectorAll("pre code").forEach(block => {
+    /* release notes do not name the language of their code */
+    root.querySelectorAll(root === document ? "pre code.language-cpp" : "pre code").forEach(block => {
       block.innerHTML = highlightCppSource(block.textContent);
       block.classList.add("cpp-highlighted");
     });
@@ -762,7 +936,7 @@ public:
   }
 
   function highlightCppSource(source) {
-    const tokenRe = /(\/\/[^\n]*|\/\*[\s\S]*?\*\/|R"(?:\([^)]*\)|[^\"])*"|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|#\s*(?:include|define|if|ifdef|ifndef|else|elif|endif|pragma|undef)\b|\b(?:alignas|alignof|and|and_eq|asm|atomic_cancel|atomic_commit|atomic_noexcept|bitand|bitor|break|case|catch|class|compl|concept|const|consteval|constexpr|constinit|const_cast|continue|co_await|co_return|co_yield|decltype|default|delete|do|dynamic_cast|else|enum|explicit|export|extern|false|final|for|friend|goto|if|inline|mutable|namespace|new|noexcept|not|nullptr|operator|or|private|protected|public|reflexpr|register|reinterpret_cast|requires|return|signed|sizeof|static|static_assert|static_cast|struct|switch|template|this|thread_local|throw|true|try|typedef|typeid|typename|union|unsigned|using|virtual|void|volatile|wchar_t|while|xor)\b|\b(?:bool|char8_t|char16_t|char32_t|char|double|float|int8_t|int16_t|int32_t|int64_t|int|long|short|size_t|std|uint8_t|uint16_t|uint32_t|uint64_t|unsigned|void|wchar_t)\b|\b(?:0x[0-9A-Fa-f]+(?:[uUlL]+)?|\d+(?:\.\d+)?(?:[eE][+-]?\d+)?[fFuUlL]*)\b)/g;
+    const tokenRe = /(@[A-Za-z_][\w:]*|\b(?:property|match|defer|dynamic)\b(?=\s+[\w*:({])|\?->|\?\?|\/\/[^\n]*|\/\*[\s\S]*?\*\/|R"(?:\([^)]*\)|[^\"])*"|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|#\s*(?:include|define|if|ifdef|ifndef|else|elif|endif|pragma|undef)\b|\b(?:alignas|alignof|and|and_eq|asm|atomic_cancel|atomic_commit|atomic_noexcept|bitand|bitor|break|case|catch|class|compl|concept|const|consteval|constexpr|constinit|const_cast|continue|co_await|co_return|co_yield|decltype|default|delete|do|dynamic_cast|else|enum|explicit|export|extern|false|final|for|friend|goto|if|inline|mutable|namespace|new|noexcept|not|nullptr|operator|or|private|protected|public|reflexpr|register|reinterpret_cast|requires|return|signed|sizeof|static|static_assert|static_cast|struct|switch|template|this|thread_local|throw|true|try|typedef|typeid|typename|union|unsigned|using|virtual|void|volatile|wchar_t|while|xor)\b|\b(?:bool|char8_t|char16_t|char32_t|char|double|float|int8_t|int16_t|int32_t|int64_t|int|long|short|size_t|std|uint8_t|uint16_t|uint32_t|uint64_t|unsigned|void|wchar_t)\b|\b(?:0x[0-9A-Fa-f]+(?:[uUlL]+)?|\d+(?:\.\d+)?(?:[eE][+-]?\d+)?[fFuUlL]*)\b)/g;
 
     let result = "";
     let last = 0;
@@ -773,7 +947,8 @@ public:
       const token = match[0];
       let cls = "cpp-keyword";
 
-      if (token.startsWith("//") || token.startsWith("/*")) cls = "cpp-comment";
+      if (token.startsWith("@")) cls = "cpp-type";
+      else if (token.startsWith("//") || token.startsWith("/*")) cls = "cpp-comment";
       else if (token.startsWith('"') || token.startsWith("'")) cls = "cpp-string";
       else if (token.trimStart().startsWith("#")) cls = "cpp-preprocessor";
       else if (/^(?:0x[0-9a-f]+|\d)/i.test(token)) cls = "cpp-number";
