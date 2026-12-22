@@ -73,6 +73,9 @@ int factorial_calls = 0;
 void @count_factorial() -> func(...) { ++factorial_calls; func(...); }
 @count_factorial int factorial(int n) { return n < 2 ? 1 : n * factorial(n - 1); }
 
+@counted extern "C" int c_function(int n) { return n; }
+extern "C" { @counted int c_block(int n) { return n; } }
+
 int main() {
     CHECK(add(2, 3) == 5 && trace == "a.");
     trace = "";
@@ -99,5 +102,7 @@ int main() {
     tools::Machine& base = better;
     CHECK(base.over() == 2);
     CHECK(factorial(5) == 120 && factorial_calls == 5);
+    calls = 0;
+    CHECK(c_function(3) == 3 && c_block(4) == 4 && calls == 2);
     return 0;
 }
