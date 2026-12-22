@@ -4,7 +4,8 @@ Everything C++Extended adds to C++. All C++ code remains valid: a `.cppe` file
 that uses none of these features is translated to the same file, byte for byte.
 
 The examples leave out the standard `#include` lines they need (`<iostream>`,
-`<string>`…). They are compiled and run by the test suite.
+`<string>`…). They are compiled and run by the test suite. The [specification](specification.md) gives
+the exact behaviour of each construct.
 
 ## Named arguments
 
@@ -273,6 +274,144 @@ int main() {
   is only computed when needed; it can be a `throw`.
 - `??` binds less tightly than `+` and more tightly than comparisons and `<<`.
 
+## Safe code
+
+`safe` marks the code whose memory accesses must be verified, in the spirit of
+Rust. Everything else stays ordinary C++: you choose the critical parts.
+
+```cpp
+safe int read_length(const std::vector<unsigned char>& packet) {   // a function
+    return packet[0] * 256 + packet[1];
+}
+
+safe class Inventory {                                             // a class
+    std::vector<std::string> items;
+    int capacity;                                                  // starts at 0
+public:
+    void add(std::string item) { items.push_back(std::move(item)); }
+    const std::string& at(int i) const { return items[i]; }
+};
+
+int main() {
+    try { read_length({1}); }
+    catch (const stde::SafetyError& e) { std::cout << "rejected\n"; } // prints rejected
+
+    int table[3] = {1, 2, 3}, sum = 0;
+    safe {                                                         // a block
+        for (int i = 0; i < 3; ++i) sum += table[i];
+        unsafe { sum += *(table + 1); }                            // the way out
+    }
+    std::cout << sum << "\n"; // prints 8
+}
+```
+
+Some mistakes are errors when the file is translated:
+
+```cpp error
+safe std::string twice(std::string s) {
+    std::string a = std::move(s);
+    return a + s;           // 's' is used after being moved
+}
+```
+
+```cpp error
+safe int first_after(std::vector<int>& v) {
+    int& first = v[0];
+    v.push_back(1);         // may move the elements
+    return first;           // 'first' may be invalid
+}
+```
+
+- use of a variable after `std::move`, in any branch or loop turn that can reach
+  it;
+- use of a reference, pointer, iterator, `string_view` or lambda whose object was
+  modified, moved or destroyed; a container modified inside its range-for;
+- returning or storing a reference to a local variable;
+- a variable modified by several threads without a lock ([tasks](#tasks));
+- `new`, `delete`, `malloc`, `memcpy`…, casts to pointers, `reinterpret_cast`,
+  `const_cast`, `goto`, `union`, arithmetic on pointers and iterators, `[]` on a
+  raw pointer.
+
+Others are checked when the program runs, and throw `stde::SafetyError` with the
+file and line: indexes, null pointers and empty optionals that are dereferenced,
+`front()`, `back()` and `pop` on an empty container. Variables without an
+initialiser, and the numbers and pointers among the fields of a safe class, start
+at zero.
+
+`safe` is written before a function, class, struct, namespace, lambda body or
+block. `unsafe` cancels it in the same places.
+
+This is not a proof like the one Rust gives. cxxe follows local variables, not
+the members of objects nor what the functions you call do with their arguments,
+and `safe` code can call ordinary C++. The exact rules are in the
+[specification](specification.md#safe-code).
+
+## Tasks
+
+`spawn` runs a call or a block on another thread, and gives a `stde::Task`.
+
+```cpp
+long long sum(const std::vector<int>& v, int from, int to) {
+    long long total = 0;
+    for (int i = from; i < to; ++i) total += v[i];
+    return total;
+}
+
+int main() {
+    std::vector<int> v(1000, 2);
+    auto half = spawn sum(v, 0, 500);           // the arguments are copied
+    auto other = spawn { return sum(v, 500, 1000); }; // a block uses the variables themselves
+    std::cout << half.get() + other.get() << "\n"; // prints 2000
+}
+```
+
+`get()` waits, and gives the result or throws what the task threw. A task never
+outlives its `Task` object: the destructor waits. There is nothing to join or to
+detach.
+
+Three constructs cover the usual cases:
+
+```cpp
+std::string load(const std::string& name) { return "<" + name + ">"; }
+
+int main() {
+    std::string a, b;
+    parallel {                                  // waits for the tasks started inside
+        spawn { a = load("map"); }
+        spawn { b = load("player"); }
+    }
+    std::cout << a << b << "\n";                // prints <map><player>
+
+    std::vector<double> values(10000, 4.0);
+    parallel for (auto& value : values) value = std::sqrt(value);
+    parallel for (int i = 0; i < 10; ++i) values[i] = i;
+    std::cout << values[3] << values[5000] << "\n"; // prints 32
+
+    std::mutex mutex;
+    std::vector<int> found;
+    parallel for (int i = 0; i < 100; ++i) {
+        if (i % 10) continue;
+        lock (mutex) { found.push_back(i); }    // one thread at a time
+    }
+    std::cout << found.size() << "\n";          // prints 10
+}
+```
+
+- `spawn f(x)` evaluates and copies the arguments right away. Pass `std::ref(x)`
+  to let the task modify `x`; objects that cannot be copied, such as mutexes, are
+  passed by reference.
+- `spawn { … }` uses the surrounding variables by reference, except the
+  variables of the enclosing `for` headers, which are copied. `spawn [x, &y] { … }`
+  chooses, like a lambda.
+- Tasks share a pool of threads: starting thousands of them is fine, and a task
+  can wait for others.
+- In [safe code](#safe-code), a variable modified by several threads without
+  `lock` or `std::atomic` is an error.
+
+[`<task>`](stdlib.md#task) adds `parallel_map`, `parallel_reduce` and
+`parallel_sort`; [`<channel>`](stdlib.md#channel) passes values between tasks;
+[`<guarded>`](stdlib.md#guarded) ties data to its lock.
+
 ## Custom decorators
 
 A decorator wraps functions. `func` is the decorated function.
@@ -456,9 +595,9 @@ Using an `@experimental` element also gives a warning, unless
 
 ## Headers
 
-Put declarations that use these features in a `.hppe` file and include it from
-`.cppe` files. cxxe translates `player.hppe` to `player.hpp` and redirects the
-`#include`. Properties, named arguments and decorators then work across files.
+Put declarations that use these features in a `.hppe` file (or `.he`) and
+include it from `.cppe` files. cxxe translates `player.hppe` to `player.hpp`, and
+`player.he` to `player.h`. Both names can be used in `#include`. Properties, named arguments and decorators then work across files.
 
 ```cpp skip
 // player.hppe
