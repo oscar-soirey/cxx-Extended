@@ -112,6 +112,7 @@ static char *result_type_text(Emit *e, const IRNode *fn) {
     if (tok_is(tv, name, ">") || tok_is(tv, name, ">>")) name = tok_template_open(tv, name, i) - 1;
     name = tok_postfix_start(tv, name, i);
     while (i < name) {
+        if (tok_is(tv, i, "extern") && tv->v[i + 1].kind == TK_STRING) { i += 2; continue; } /* extern "C" */
         if (tok_is_any(tv, i, specifiers)) { i++; continue; }
         if (tok_is(tv, i, "[")) { i = tok_match(tv, i) + 1; continue; }
         break;
