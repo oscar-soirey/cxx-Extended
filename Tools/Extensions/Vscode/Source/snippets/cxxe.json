@@ -95,5 +95,39 @@
       "\t$0",
       "};"
     ]
+  },
+  "Safe function": {
+    "prefix": "safe",
+    "description": "Function whose memory accesses are verified",
+    "body": [
+      "safe ${1:void} ${2:name}(${3}) {",
+      "\t$0",
+      "}"
+    ]
+  },
+  "Parallel loop": {
+    "prefix": "parfor",
+    "description": "Loop shared between threads",
+    "body": [
+      "parallel for (${1:int} ${2:i} = 0; ${2:i} < ${3:count}; ++${2:i}) {",
+      "\t$0",
+      "}"
+    ]
+  },
+  "Task": {
+    "prefix": "spawn",
+    "description": "Work on another thread",
+    "body": [
+      "auto ${1:task} = spawn ${2:function}(${3});"
+    ]
+  },
+  "Lock": {
+    "prefix": "lock",
+    "description": "Locks a mutex during a block",
+    "body": [
+      "lock (${1:mutex}) {",
+      "\t$0",
+      "}"
+    ]
   }
 }
