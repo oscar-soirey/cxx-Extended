@@ -6,6 +6,9 @@ struct [[nodiscard]] S { int x; };
 template <class T, int N = (3 > 2)> struct Q { T d[N]; };
 template <> struct Q<bool, 7> { int y = 1; };
 int get = 3; int set = 4; int property = 5; int value = 6; int func = 2; 
+int safe = 1; int unsafe = 2; int spawn = 3; int parallel = 4; int lock = 5; int as = 6;
+struct safe_ { int safe; int lock() { return safe; } int spawn(int x) { return x; } };
+int parallels(std::vector<int>& safe) { safe_ unsafe{1}; return unsafe.lock() + unsafe.spawn(2) + safe[0] + ::parallel; }
 int defer = 9; int match = 3; int signal = 4;
 namespace a::b { inline namespace v1 { int f(int x) { return x; } } }
 int operator""_z(unsigned long long v) { return (int)v; }
