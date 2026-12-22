@@ -35,6 +35,8 @@ typedef struct {
     int returns_void;
 } Target;
 
+/* Name of the index-th parameter; unnamed ones are called cxxe_arg<index>
+   (see name_parameters). */
 static const char *param_name(const IR *ir, const IRNode *fn, size_t index, char *buf, size_t cap) {
     const IRNode *p = &ir->nodes[nth_child(ir, fn, N_PARAM_DECL, index)];
     if (p->name && *p->name) return p->name;
@@ -73,6 +75,7 @@ static int is_plain_type(const char *type) {
     return 0;
 }
 
+/* `a, stde::detail::pass<...>(b)`: what replaces the dots of func(...). */
 static char *forward_arguments(Emit *e, const IRNode *fn) {
     size_t k, n = count_children(e->ir, fn, N_PARAM_DECL);
     Str s;
@@ -117,6 +120,7 @@ static char *result_type_text(Emit *e, const IRNode *fn) {
     return range_text(e, i, name - 1);
 }
 
+/* Return type of the function, NULL for a deduced one. See result_type_text. */
 static char *result_type(Emit *e, const IRNode *fn) {
     size_t inserted = e->insert_n;
     char *r;
@@ -269,6 +273,8 @@ static void emit_wrapper(Emit *e, const IRNode *use, const Target *t, const char
     put(e, " }");
 }
 
+/* Rebuilds the function: its body becomes a lambda, then each decorator
+   wraps the previous lambda, from the last one written to the first. */
 void emit_decorated_function(Emit *e, const IRNode *fn) {
     const IR *ir = e->ir;
     const TokenVec *tv = &ir->tokens;
