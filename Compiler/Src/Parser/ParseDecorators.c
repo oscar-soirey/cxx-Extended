@@ -64,6 +64,7 @@ void parse_custom_decorator_template_decl(Parser *p, int64_t parent, size_t temp
     }
 }
 
+/* Flags of a decorator that belongs to the language, 0 for a custom one. */
 static uint32_t native_decorator_flags(const char *name) {
     if (str_eq(name, "register")) return NF_DECORATOR_NATIVE | NF_DECORATOR_REGISTER;
     if (str_eq(name, "exposed")) return NF_DECORATOR_NATIVE | NF_DECORATOR_EXPOSED;
@@ -73,6 +74,8 @@ static uint32_t native_decorator_flags(const char *name) {
     return 0;
 }
 
+/* @ns::name<T>(arguments). The decorator waits in p->pending_decorators for
+   the declaration that follows. */
 static size_t parse_one_decorator(Parser *p, size_t a, size_t b) {
     const TokenVec *tv = &p->ir->tokens;
     size_t first = a + 1, name_end, end, template_open = TOK_NONE, template_close = TOK_NONE;
@@ -108,6 +111,7 @@ static size_t parse_one_decorator(Parser *p, size_t a, size_t b) {
     return end;
 }
 
+/* Several decorators in a row, up to the declaration. */
 void parse_decorator_sequence(Parser *p, size_t *io_i, size_t b) {
     size_t i = *io_i;
     while (i <= b && str_eq(pt(p, i), "@")) i = parse_one_decorator(p, i, b) + 1;
