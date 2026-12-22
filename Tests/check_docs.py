@@ -25,7 +25,7 @@ import sys
 import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-FILES = ["README.md", "docs/features.md", "docs/stdlib.md", "skills/cxx-extended/SKILL.md"]
+FILES = ["README.md", "docs/features.md", "docs/specification.md", "docs/migration.md", "docs/stdlib.md", "skills/cxx-extended/SKILL.md"]
 HEADERS = """algorithm any cmath cstdio filesystem functional iostream map memory optional
 set stdexcept string string_view utility variant vector""".split()
 BLOCK = re.compile(r"^```cpp([^\n]*)\n(.*?)^```", re.M | re.S)
