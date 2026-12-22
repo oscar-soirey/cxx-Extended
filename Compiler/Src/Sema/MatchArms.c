@@ -69,6 +69,8 @@ static size_t read_pattern(const IR *ir, size_t i, size_t close, int expression,
     return end + 1;
 }
 
+/* The end of an arm is not marked in the source: after each statement, tries
+   to read a pattern. */
 size_t match_arms(const IR *ir, const IRNode *node, MatchArm **out) {
     const TokenVec *tv = &ir->tokens;
     size_t open = (size_t)node->tok_b, close = (size_t)node->last_tok, i = open + 1, n = 0;
