@@ -37,6 +37,8 @@ static int is_lambda_call(const TokenVec *tv, size_t i) {
     return j != TOK_NONE && (tok_is(tv, j + 1, "{") || tok_is(tv, j + 1, "->") || tok_is(tv, j + 1, "mutable") || tok_is(tv, j + 1, "noexcept"));
 }
 
+/* `statement`: nothing uses the result. It is then only a task inside a
+   parallel block, which keeps it. */
 int parse_spawn(Parser *p, int64_t parent, size_t i, size_t b, int statement) {
     const TokenVec *tv = &p->ir->tokens;
     size_t first = i + 1, last;
@@ -72,6 +74,7 @@ int parse_spawn(Parser *p, int64_t parent, size_t i, size_t b, int statement) {
     return 1;
 }
 
+/* parallel { ... } and parallel for (...) ... */
 int parse_parallel(Parser *p, int64_t parent, size_t i, size_t b) {
     const TokenVec *tv = &p->ir->tokens;
     size_t body = i + 1, last;
@@ -97,6 +100,7 @@ int parse_parallel(Parser *p, int64_t parent, size_t i, size_t b) {
     return 1;
 }
 
+/* lock (a, b) { ... }. Without a block after it, `lock(m)` is a call. */
 int parse_lock(Parser *p, int64_t parent, size_t i, size_t b) {
     const TokenVec *tv = &p->ir->tokens;
     size_t close = tok_is(tv, i + 1, "(") ? tok_match(tv, i + 1) : TOK_NONE, last;
