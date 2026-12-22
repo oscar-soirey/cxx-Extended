@@ -1,0 +1,108 @@
+/*
+ * Bootstrap/Src/RuntimeExport.cppe
+ *
+ * `cxxe runtime`, written in C++Extended. Replaces
+ * Compiler/Src/Runtime/RuntimeExport.c.
+ */
+
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "Interface.hppe"
+
+extern "C" {
+#include "Cli/Cli.h"
+#include "Core/FileIo.h"
+#include "Runtime/Runtime.h"
+}
+
+namespace {
+
+/* The runtime is embedded as lines, ended by a null pointer: some compilers
+   limit the length of a string literal. */
+std::string join_lines(const char* const* lines) {
+    std::string text;
+    while (const char* line = *lines++) text += line;
+    return text;
+}
+
+safe void print_error(std::string_view message) {
+    const std::string line = $"cxxe: error: {message}\n";
+    std::fputs(line.c_str(), stderr);
+}
+
+/* Writes the lines to a file, or to the standard output for "-". Returns false
+   after printing the reason of an error. */
+bool write(const char* const* lines, const std::string& output) {
+    const std::string text = join_lines(lines);
+    if (output == "-") return std::fwrite(text.data(), 1, text.size(), stdout) == text.size();
+    std::ofstream file(output, std::ios::binary);
+    if (!file) {
+        print_error($"cannot create '{output}': {std::strerror(errno)}");
+        return false;
+    }
+    file << text;
+    file.close();
+    if (!file) print_error($"cannot write '{output}'");
+    return !file.fail();
+}
+
+void print_help() {
+    std::fputs(R"(Usage: cxxe runtime <command> <output>
+
+Commands:
+  export <directory>    Write cxxe_runtime.hpp and cxxe_runtime.cpp
+  header <output.hpp|->  Write only cxxe_runtime.hpp
+  source <output.cpp|->  Write only cxxe_runtime.cpp
+
+Use '-' as the output path to write the requested artifact to stdout.
+)", stdout);
+}
+
+safe int run(std::span<const std::string> arguments) {
+    if (arguments.empty()) {
+        print_error("runtime expects 'export', 'header', or 'source'");
+        return 2;
+    }
+    const std::string& command = arguments[0];
+    const bool has_output = arguments.size() == 2 && !arguments[1].empty();
+    auto exit_code = [](bool done) { return done ? 0 : 1; };
+    match command {
+        case "--help", "-h":
+            print_help();
+            return 0;
+        case "export", "header", "source" if (!has_output):
+            return command_usage($"runtime {command}".c_str());
+        case "export": return exit_code(cxxe_runtime_export(arguments[1].c_str()));
+        case "header": return exit_code(write(CXXE_RUNTIME_HPP_LINES, arguments[1]));
+        case "source": return exit_code(write(CXXE_RUNTIME_CPP_LINES, arguments[1]));
+        default:
+            print_error($"unknown runtime command '{command}'");
+            std::fputs("Try 'cxxe --help' for more information.\n", stderr);
+            return 2;
+    }
+}
+
+} // namespace
+
+@bootstrap::c_boundary
+extern "C" int cxxe_runtime_export(const char* directory) {
+    const std::string target = directory ?? "";
+    if (target.empty()) return 0;
+    if (!make_directories(target.c_str())) {
+        print_error($"cannot create runtime directory '{target}': {std::strerror(errno)}");
+        return 0;
+    }
+    return write(CXXE_RUNTIME_HPP_LINES, $"{target}/cxxe_runtime.hpp") && write(CXXE_RUNTIME_CPP_LINES, $"{target}/cxxe_runtime.cpp");
+}
+
+/* argv[0] is "runtime". */
+@bootstrap::c_boundary
+extern "C" int cxxe_runtime_command(int argc, char** argv) {
+    return run(std::vector<std::string>(argv + 1, argv + argc));
+}
