@@ -11,6 +11,8 @@
 #include "Lexer/Token.h"
 
 void lex_cpp(const uint8_t *src, size_t n, TokenVec *out);
+/* Fills Token.match. Called by lex_cpp; needed again after loading a CPIR file. */
+void tokens_link_brackets(TokenVec *tv);
 void tokens_free(TokenVec *tv);
 
 #endif /* CXXE_LEXER_LEXER_H */

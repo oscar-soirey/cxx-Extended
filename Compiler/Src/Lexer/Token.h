@@ -16,8 +16,16 @@ typedef enum {
     TK_STRING,
     TK_CHAR,
     TK_PUNCT,
-    TK_PP
+    TK_PP,
+    /* Pieces of an interpolated string: $"a {x} b {y} c" is lexed as
+       BEGIN `$"a {`, x, MID `} b {`, y, END `} c"`. The expressions in
+       between are ordinary tokens. */
+    TK_INTERP_BEGIN,
+    TK_INTERP_MID,
+    TK_INTERP_END
 } TokenKind;
+
+#define TOKEN_NO_MATCH UINT64_MAX
 
 typedef struct {
     uint32_t kind;
@@ -27,6 +35,7 @@ typedef struct {
     uint64_t byte_end;
     char *trivia;   /* exact whitespace/comments before token */
     char *text;     /* exact token bytes */
+    uint64_t match; /* index of the matching bracket for ( ) [ ] { }, or TOKEN_NO_MATCH */
 } Token;
 
 typedef struct {
