@@ -81,6 +81,9 @@ static int in_declaration(const TokenVec *tv, size_t lt) {
     return i == 0 || tok_is_any(tv, i - 1, before);
 }
 
+/* `<` is ambiguous in C++. Without knowing the types, decides from what is
+   between it and the `>`: `a < b && c > d` contains an operator that has no
+   place in template arguments. */
 size_t tok_template_close(const TokenVec *tv, size_t i, size_t last) {
     static const char *const never[] = { ";", "&&", "||", "}", ")", "]", "?", "?->", "??", "+=", "-=", "<<", "{", NULL };
     size_t j;
@@ -108,6 +111,8 @@ size_t tok_template_close(const TokenVec *tv, size_t i, size_t last) {
     return TOK_NONE;
 }
 
+/* Walks back to the matching `<`, then checks the result with
+   tok_template_close. */
 size_t tok_template_open(const TokenVec *tv, size_t i, size_t first) {
     int depth = 0;
     size_t j = i;
@@ -168,12 +173,15 @@ static size_t primary_start(const TokenVec *tv, size_t last, size_t first) {
     }
 }
 
+/* Goes back over the primary expression, then over each `.` or `->` in front
+   of it. */
 size_t tok_postfix_start(const TokenVec *tv, size_t last, size_t first) {
     size_t s = primary_start(tv, last, first);
     while (s >= first + 2 && (tok_is(tv, s - 1, ".") || tok_is(tv, s - 1, "->"))) s = primary_start(tv, s - 2, first);
     return s;
 }
 
+/* Goes forward over calls, subscripts, members and template arguments. */
 size_t tok_postfix_end(const TokenVec *tv, size_t i, size_t last) {
     size_t e = i, m;
     if (is_open_bracket(tv, i)) {
@@ -206,6 +214,7 @@ static int follows_comparison(const TokenVec *tv, size_t m) {
     return tok_is_ident(tv, m + 1) || (m + 1 < tv->n && tv->v[m + 1].kind == TK_NUMBER);
 }
 
+/* A `:` ends the expression, unless it belongs to a `?` met before. */
 size_t tok_expr_end(const TokenVec *tv, size_t i, size_t last) {
     size_t j, conditional = 0;
     for (j = i; j <= last && j < tv->n; ++j) {
@@ -228,6 +237,7 @@ size_t tok_expr_end(const TokenVec *tv, size_t i, size_t last) {
     return j > i ? j - 1 : i;
 }
 
+/* True between `;`, `{` or `}` and `;`, or as the body of an if or a loop. */
 int tok_is_statement(const TokenVec *tv, size_t a, size_t b) {
     if (!tok_is(tv, b + 1, ";")) return 0;
     if (a == 0) return 1;
