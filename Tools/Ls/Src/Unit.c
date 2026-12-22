@@ -49,6 +49,7 @@ static void parse_only(void *arg) {
     parse_source(&u->ir);
 }
 
+/* Declarations of a file, without its includes: enough for the index. */
 void unit_parse_text(LsUnit *u, const char *path, char *text, size_t len) {
     ParseArgs a;
     if (u->has_ir) ir_free(&u->ir);
@@ -68,6 +69,7 @@ static int tok_is_word(const Token *t) {
     return t->kind == TK_IDENTIFIER;
 }
 
+/* Token at a byte offset. */
 size_t unit_token_at(const LsUnit *u, size_t offset) {
     const TokenVec *tv = &u->ir.tokens;
     size_t lo = 0, hi, i;
