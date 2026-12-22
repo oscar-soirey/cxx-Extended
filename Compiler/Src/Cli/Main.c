@@ -18,6 +18,8 @@
 #include "Ir/IrSerialize.h"
 #include "Runtime/Runtime.h"
 
+/* Writes a path the way Make reads it: spaces and special characters
+   escaped. */
 static void put_dependency(Str *out, const char *path) {
     for (; *path; ++path) {
         if (*path == ' ' || *path == '#') str_ch(out, '\\');
@@ -44,6 +46,7 @@ static void write_dependencies(const IR *ir, const char *output, const char *fil
     str_free(&out);
 }
 
+/* cxxe translate: `output` may be "-" for the standard output. */
 static int run_translate(const char *input, const char *output, const BuildOptions *o) {
     IR ir;
     build_ir_from_cpp(&ir, input, o->include_dirs, o->include_dir_n);
@@ -61,6 +64,7 @@ static int run_translate(const char *input, const char *output, const BuildOptio
     return 0;
 }
 
+/* cxxe check: goes through every stage, without writing anything. */
 static int run_check(int argc, char **argv, const BuildOptions *o) {
     int i;
     for (i = 0; i < argc; ++i) {
@@ -74,6 +78,7 @@ static int run_check(int argc, char **argv, const BuildOptions *o) {
     return 0;
 }
 
+/* cxxe parse: saves the nodes, to inspect them with `cxxe dump`. */
 static int run_parse(const char *input, const char *output, const BuildOptions *o) {
     IR ir;
     build_ir_from_cpp(&ir, input, o->include_dirs, o->include_dir_n);
@@ -83,6 +88,8 @@ static int run_parse(const char *input, const char *output, const BuildOptions *
     return 0;
 }
 
+/* cxxe emit (output given) and cxxe dump (output NULL): start from a .cpir
+   file. */
 static int run_ir_command(const char *input, const char *output) {
     IR ir;
     ir_init(&ir);
@@ -92,6 +99,7 @@ static int run_ir_command(const char *input, const char *output) {
     return 0;
 }
 
+/* Runs one command. argv holds its arguments, without its name. */
 static int run_command(const char *command, int argc, char **argv, const BuildOptions *o) {
     if (!strcmp(command, "runtime")) return cxxe_runtime_command(argc + 1, argv - 1);
     if (!strcmp(command, "build")) return cxxe_build(argc, argv, o);
@@ -108,6 +116,7 @@ static int run_command(const char *command, int argc, char **argv, const BuildOp
     return 2;
 }
 
+/* The options come before the command; what follows belongs to it. */
 int main(int argc, char **argv) {
     BuildOptions o;
     int i, result = -1;
