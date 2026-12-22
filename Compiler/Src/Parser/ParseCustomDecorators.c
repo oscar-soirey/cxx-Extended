@@ -30,6 +30,8 @@ static size_t find_declaration_at(Parser *p, size_t a, size_t b) {
     return TOK_NONE;
 }
 
+/* result @name(parameters) -> func(target) { body }. Returns the last token,
+   or TOK_NONE when a..b is something else. */
 size_t parse_custom_decorator_decl(Parser *p, size_t a, size_t b, int64_t parent) {
     const TokenVec *tv = &p->ir->tokens;
     size_t at = find_declaration_at(p, a, b), name_i, params_open = TOK_NONE, params_close = TOK_NONE;
