@@ -1,0 +1,70 @@
+/*
+ * Bootstrap/Src/IrDump.cppe
+ *
+ * `cxxe dump`, written in C++Extended. Replaces Compiler/Src/Ir/IrDump.c.
+ */
+
+#include <cstdio>
+#include <span>
+#include <string>
+#include <string_view>
+
+#include "Interface.hppe"
+
+extern "C" {
+#include "Ir/IrDump.h"
+#include "Ir/IrSerialize.h"
+}
+
+namespace {
+
+constexpr std::size_t longest_value = 120;
+
+/* " label=text", nothing when the text is missing or empty. */
+safe std::string field(std::string_view label, const char* text, std::size_t limit = std::string_view::npos) {
+    const std::string_view value = text ?? "";
+    if (value.empty()) return "";
+    return $" {label}={value.substr(0, limit)}{(value.size() > limit ? "..." : "")}";
+}
+
+safe std::string access_of(const IRNode& node) {
+    if (node.kind != N_FIELD_DECL && node.kind != N_METHOD && node.kind != N_FUNCTION) return "";
+    return match node.flags & NF_ACCESS_MASK {
+        case NF_ACCESS_PUBLIC => " access=public";
+        case NF_ACCESS_PROTECTED => " access=protected";
+        default => "";
+    };
+}
+
+safe std::string describe(const IRNode& node) {
+    std::string line = $"{node_kind_name(node.kind)} [{node.first_tok}..{node.last_tok}]";
+    line += field("name", node.name);
+    line += field("qualified", node.qualified);
+    line += field("type", node.type);
+    line += field("return", node.return_type);
+    line += field("resolved", node.resolved_name);
+    if (node.kind == N_DECORATOR && node.aux != UINT64_MAX) line += $" target={node.aux}";
+    if (node.flags & NF_DECORATOR_CUSTOM) line += " custom";
+    if (node.flags & NF_REGISTERED) line += " registered";
+    if (node.flags & NF_EXPOSED) line += " exposed";
+    line += access_of(node);
+    line += field("value", node.value, limit=longest_value);
+    return line;
+}
+
+/* Adds a node and, indented, its children. */
+safe void describe_tree(std::span<const IRNode> nodes, std::int64_t id, int depth, std::string& out) {
+    const IRNode& node = nodes[id];
+    out += $"{std::string(depth * 2, ' ')}{describe(node)}\n";
+    for (std::int64_t child = node.first_child; child >= 0; child = nodes[child].next_sibling)
+        describe_tree(nodes, child, depth + 1, out);
+}
+
+} // namespace
+
+@bootstrap::c_boundary
+extern "C" void dump_ir(const IR* ir) {
+    std::string text = $"CPIR version {CPIR_VERSION}\nsource bytes: {ir->source_size}\ntokens: {ir->tokens.n}\nnodes: {ir->node_count}\n";
+    if (ir->node_count) describe_tree(std::span(ir->nodes, ir->node_count), id=0, depth=0, text);
+    std::fwrite(text.data(), 1, text.size(), stdout); /* the C compiler writes with stdio too */
+}
