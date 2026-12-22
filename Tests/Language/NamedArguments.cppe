@@ -1,0 +1,82 @@
+// Named arguments: functions, methods, constructors, templates, lambdas, aggregates.
+#include "check.hpp"
+#include <string>
+#include <vector>
+
+int sub(int a, int b) { return a - b; }
+int area(int width, int height = 2, int depth = 1) { return width * height * depth; }
+std::string label(const std::string& name, int width) { return name + std::to_string(width); }
+template <class T> T second(T first, T other) { return other; }
+
+namespace ns {
+int f(int a, int b) { return a - b; }
+struct Tool {
+    static int make(int a, int b) { return a - b; }
+    int run(int a, int b) const { return a - b; }
+};
+}
+
+struct Window {
+    int w, h;
+    std::string title;
+    Window(int w, int h = 600, std::string title = "none") : w(w), h(h), title(title) {}
+};
+struct Main : Window { Main() : Window(title="main", w=1) {} };
+template <class T> struct Pair { T a, b; Pair(T a, T b) : a(a), b(b) {} };
+
+struct Style { int size = 12; bool bold = false; int color; }; // aggregate
+
+int overloaded(int x, int y) { return x - y; }
+int overloaded(const std::string& text, int times) { return (int)text.size() * times; }
+
+int counter = 0;
+int next_value() { return ++counter; }
+int with_default(int a = sub(b=1, a=3)) { return a; }
+int global_value = sub(b=2, a=9);
+
+int main() {
+    CHECK(sub(b=1, a=5) == 4);
+    CHECK(sub(5, b=1) == 4);
+    CHECK(area(width=3) == 6);
+    CHECK(area(depth=4, width=3) == 24);
+    CHECK(area(3, depth=2) == 12);
+    CHECK(label(width=3, name="x") == "x3");
+    CHECK(second(other=2, first=1) == 2);
+    CHECK(second<double>(other=2, first=1.5) == 2.0);
+    CHECK(ns::f(b=1, a=3) == 2 && ns::Tool::make(b=1, a=3) == 2);
+    ns::Tool tool;
+    ns::Tool* pointer = &tool;
+    CHECK(tool.run(b=1, a=3) == 2 && pointer->run(b=2, a=3) == 1);
+
+    // constructors, with parentheses or braces
+    Window a(h=5, w=1), b{title="b", w=2};
+    CHECK(a.w == 1 && a.h == 5 && b.w == 2 && b.h == 600 && b.title == "b");
+    Window* c = new Window(title="c", w=3);
+    CHECK(c->title == "c");
+    delete c;
+    CHECK(Window(w=7).w == 7 && Main().title == "main");
+    Pair<int> pair(b=2, a=1);
+    CHECK(pair.a == 1 && pair.b == 2);
+
+    // aggregates: the fields are the parameters
+    Style style{color=7, bold=true};
+    CHECK(style.size == 12 && style.bold && style.color == 7);
+
+    // lambdas and nested calls
+    auto difference = [](int p, int q) { return p - q; };
+    CHECK(difference(q=1, p=5) == 4);
+    CHECK(sub(a=sub(b=1, a=10), b=sub(b=2, a=4)) == 7);
+    std::vector<int> v{sub(b=1, a=2), 3};
+    CHECK(v[sub(b=0, a=1)] == 3);
+    CHECK(overloaded(times=2, text="abc") == 6 && overloaded(y=1, x=3) == 2);
+
+    // values are evaluated once
+    CHECK(sub(b=next_value(), a=10) == 9 && counter == 1);
+    CHECK(with_default() == 2 && global_value == 7);
+
+    // plain assignments stay assignments
+    int x = 0;
+    CHECK(sub((x = 4), 1) == 3 && x == 4);
+    CHECK(sub(x = 5, 1) == 4 && x == 5); // x is a variable and not a parameter of sub
+    return 0;
+}

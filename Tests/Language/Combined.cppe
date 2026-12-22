@@ -1,0 +1,47 @@
+// Constructs inside one another.
+#include "check.hpp"
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+
+std::string journal;
+int scale(int value, int by = 2) { return value * by; }
+void @logged(const std::string& what) -> func(...) { defer journal += "]"; journal += $"[{what}"; func(...); }
+
+@register class Tank {
+public:
+    @exposed int fuel = 10;
+    property fuel { get { return fuel; } set { fuel = match value { int if (value > 50) => 50; default => value; }; } }
+    std::function<int(int)> callback;
+    property callback { get { return callback; } set { callback = value; } }
+    std::shared_ptr<Tank> next;
+
+    @logged("refuel") int refuel(int amount) {
+        defer { journal += $"<{this->fuel}>"; }
+        this->fuel += scale(by=3, value=amount);
+        return fuel;
+    }
+    Tank() : fuel(scale(by=1, value=10)) {}
+    int drain() const noexcept { match fuel { case 0: return -1; default: return scale(value=fuel, by=1); } }
+};
+
+int main() {
+    Tank t;
+    CHECK(t.refuel(5) == 25 && journal == "[refuel<25>]");
+    t.fuel = scale(value=t.fuel, by=t.fuel);
+    CHECK(t.fuel == 50 && t.drain() == 50);
+    t.callback = [&](int n) { t.fuel = n; return t.fuel; };
+    CHECK(t.callback(7) == 7);
+    t.next = std::make_shared<Tank>();
+    CHECK((t.next?->next?->fuel ?? scale(value=4)) == 8 && t.next?->fuel == 10);
+    std::vector<Tank*> tanks{&t, nullptr};
+    int total = 0;
+    for (auto* tank : tanks) total += tank?->fuel ?? 100;
+    CHECK(total == 107);
+    CHECK((int)t.get_member("fuel") == 7);
+    dynamic d = t.fuel;
+    std::string text = match d { int => $"{d}/{scale(value=d)}"; default => "?"; };
+    CHECK(text == "7/14");
+    return 0;
+}

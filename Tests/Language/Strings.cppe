@@ -1,0 +1,30 @@
+// $"interpolated {strings}"
+#include "check.hpp"
+#include <string>
+
+struct Point { int x = 1, y = 2; };
+std::ostream& operator<<(std::ostream& out, const Point& p) { return out << "(" << p.x << "," << p.y << ")"; }
+struct Player { int hp = 5; property hp { get { return hp * 2; } set { hp = value; } } };
+int add(int a, int b) { return a * 10 + b; }
+
+int main() {
+    int a = 3;
+    double pi = 3.14159;
+    std::string name = "Ann";
+    Player player;
+    Player* nobody = nullptr;
+    CHECK($"plain" == "plain");
+    CHECK($"{a}" == "3" && $"a={a}, name={name}!" == "a=3, name=Ann!");
+    CHECK($"{{a}} \"q\" \\ {a}" == "{a} \"q\" \\ 3");
+    CHECK($"{true} {'c'} {Point()} {"text"}" == "true c (1,2) text");
+    CHECK($"{a + 1} {(a > 2 ? "big" : "small")} {name.size()}" == "4 big 3");
+    // formats
+    CHECK($"{pi:.2f}|{a:03}|{a:>4}|{a:<4}|{a:^5}|{name:*^7}|{255:x}|{255:#X}|{5:b}" == "3.14|003|   3|3   |  3  |**Ann**|ff|0XFF|101");
+    CHECK($"{-7:+} {7:+} {-7:04} {0.5:.0%} {1234.5:.1e} {name:.2}" == "-7 +7 -007 50% 1.2e+03 An");
+    // other features inside, nesting
+    CHECK($"{player.hp} {add(b=1, a=2)} {nobody?->hp ?? -1}" == "10 21 -1");
+    CHECK($"outer {$"inner {a}"}" == "outer inner 3");
+    dynamic d = 4;
+    CHECK($"{d} {d + 1}" == "4 5");
+    return 0;
+}

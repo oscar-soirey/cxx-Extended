@@ -1,0 +1,28 @@
+// @deprecated, @since and @experimental on every kind of declaration.
+#include "check.hpp"
+#include <string>
+
+@since("1.0") @deprecated("use load_v2") int load() { return 1; }
+@since("2.0") int load_v2();
+@experimental("may change") int fresh(int a) { return a; }
+@experimental int silent() { return 2; }
+@deprecated class Old { public: int x = 1; };
+@since("1.1") struct Point { @deprecated("use x") int abscissa = 0; int x = 0; @since("1.2") @deprecated int norm() const { return x; } };
+@deprecated("use Mode") enum class Legacy { A };
+enum class Mode { @deprecated("use Fast") Quick, @since("3") Fast };
+@deprecated using Number = int;
+template <class T> @deprecated T same(T v) { return v; }
+@deprecated("global") int global = 3;
+int traced = 0;
+void @trace() -> func(...) { ++traced; func(...); }
+@deprecated("both") @trace int both() { return 5; }
+struct Gauge { int level = 1; @deprecated("use percent") property level { get { return level; } set { level = value; } } };
+int load_v2() { return 2; }
+
+int main() {
+    Gauge g;
+    g.level = 4;
+    CHECK(load() == 1 && load_v2() == 2 && fresh(3) == 3 && silent() == 2 && Old().x == 1 && Point().norm() == 0);
+    CHECK(Mode::Fast != Mode::Quick && same(2) == 2 && global == 3 && both() == 5 && traced == 1 && g.level == 4);
+    return 0;
+}

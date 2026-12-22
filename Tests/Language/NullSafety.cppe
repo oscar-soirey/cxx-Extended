@@ -1,0 +1,77 @@
+// ?-> and ??
+#include "check.hpp"
+#include <iostream>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+
+struct Engine {
+    int rpm = 7;
+    std::string name() const { return "v8"; }
+};
+struct Car {
+    Engine* engine = nullptr;
+    std::shared_ptr<Engine> spare;
+    Engine main;
+    int speed = 1;
+    property speed { get { return speed; } set { speed = value > 9 ? 9 : value; } }
+    int gear = 0;
+    bool running = false;
+    int moves = 0;
+    void go(int n = 1) { moves += n; }
+};
+int lookups = 0;
+Car* find(Car* c) { ++lookups; return c; }
+int fallback_calls = 0;
+int fallback() { ++fallback_calls; return -1; }
+
+int main() {
+    Car car;
+    Engine engine;
+    Car* some = &car;
+    Car* none = nullptr;
+
+    some?->go(3);
+    none?->go(3);
+    CHECK(car.moves == 3);
+
+    // default value of the member type
+    CHECK(none?->gear == 0 && !(none?->running) && (none?->main.name()).empty() && none?->engine == nullptr);
+    // ?? tells a null object from a member that is 0
+    CHECK((some?->gear ?? 5) == 0 && (none?->gear ?? 5) == 5);
+
+    // chains stop at the first null
+    CHECK((some?->engine?->rpm ?? 1) == 1);
+    car.engine = &engine;
+    CHECK((some?->engine?->rpm ?? 1) == 7 && some?->engine?->name() == "v8" && (none?->engine?->name() ?? "none") == "none");
+    CHECK((some?->spare?->rpm ?? 2) == 2);
+    car.spare = std::make_shared<Engine>();
+    CHECK((some?->spare?->rpm ?? 2) == 7);
+
+    // assignments, properties
+    some?->speed = 100;
+    none?->speed = 100;
+    some?->gear = 2;
+    CHECK(car.speed == 9 && some?->speed == 9 && car.gear == 2);
+    some?->speed -= 2;
+    some?->speed--;
+    CHECK(car.speed == 6);
+
+    // the object is evaluated once, the right-hand side only when needed
+    CHECK(find(some)?->gear == 2 && lookups == 1);
+    CHECK((some?->gear ?? fallback()) == 2 && fallback_calls == 0 && (none?->gear ?? fallback()) == -1 && fallback_calls == 1);
+
+    // ?? on pointers and optionals, right-associative, below + and above <<
+    std::optional<int> empty, full = 4;
+    CHECK((empty ?? 3 + 1) == 4 && (empty ?? empty ?? 6) == 6 && (full ?? 9) == 4);
+    Car* chosen = none ?? some;
+    CHECK(chosen == some);
+    std::cout << empty ?? 5 << "\n";
+    auto load = [&](std::optional<int> v) { return v ?? throw std::string("missing"); };
+    CHECK(load(3) == 3);
+    CHECK_THROWS(std::string, load({}));
+    dynamic nothing;
+    CHECK((nothing ?? dynamic(3)) == 3);
+    return 0;
+}

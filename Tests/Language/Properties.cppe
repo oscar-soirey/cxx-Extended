@@ -1,0 +1,155 @@
+// Properties: every way of reading and writing them.
+#include "check.hpp"
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
+
+class Character {
+public:
+    int health = 100;
+    property health {
+        get { return health; }
+        set { health = value < 0 ? 0 : value > 100 ? 100 : value; }
+    }
+    std::string name;
+    property name {
+        get { return name; }
+        set { name = value + "!"; }
+    }
+    // bare names are the variable, this-> goes through the property
+    void hit(int n) { health = health - n; }
+    void heal(int n) { this->health += n; }
+    int twice() const { return health * 2; }
+
+    // computed properties have a type and no variable
+    property bool alive { get { return health > 0; } }
+    property double ratio {
+        get { return health / 100.0; }
+        set { health = (int)(value * 100); }
+    }
+    Character& self() { ++calls; return *this; }
+    int calls = 0;
+};
+
+class Hero : public Character { public: int level = 1; };       // inherited property
+struct Plain { int health = 5; };                               // same name, not a property
+template <class T> struct Box { T item; int read() { return item.health; } void write(int v) { item.health = v; } };
+template <class T> int read_any(const T& object) { return object.health; }
+template <class T> void write_any(T& object, int v) { object.health = v; object.health += 1; object.health++; ++object.health; }
+
+struct Party {
+    std::vector<Character> members{3};
+    Character leader;
+    Character* rival = &leader;
+    Character& at(int i) { return members[i]; }
+    void reset() { leader.health = -4; rival->health += 2; members[1].health = 500; }
+};
+
+struct Value { int value = 1; property value { get { return value; } set { value = value * 2; } } };
+struct SetOnly { int x = 1; property x { set { x = value + 1; } } };
+struct Unique { std::unique_ptr<int> p; property p { set { p = std::move(value); } } };
+struct Order { int early() { return this->late; } int late = 4; property late { get { return late; } } };
+
+namespace a { struct S { int v = 0; property v { get { return v; } set { v = value + 1; } } }; }
+namespace b { struct S { int v = 0; }; }
+
+Character global_character;
+int from_global = global_character.health;
+
+int main() {
+    Character c;
+    c.health = 150;
+    CHECK(c.health == 100);
+    c.health -= 30 + 20; // the right-hand side keeps its precedence
+    CHECK(c.health == 50);
+    c.health *= 1 + 1;
+    CHECK(c.health == 100);
+    CHECK(c.health-- == 100 && c.health == 99 && --c.health == 98 && ++c.health == 99 && c.health++ == 99);
+    c.name = "x";
+    CHECK(c.name == "x!" && c.name.size() == 2);
+    c.hit(150);
+    CHECK(c.health == -50);
+    c.heal(1000);
+    CHECK(c.twice() == 200);
+
+    // in any statement or expression
+    if (c.alive) c.health = 10; else c.health = 20;
+    for (int i = 0; i < 3; ++i) c.health += 5;
+    while (c.health < 30) c.health++;
+    for (c.health = 0; c.health < 5; c.health++) {}
+    CHECK(c.health == 5);
+    switch (c.health) { case 5: c.health = 6; break; default: return 1; }
+    CHECK((c.health = 200) == 100);
+    Character d;
+    d.health = c.health = 7;
+    CHECK(d.health == 7 && c.health == 7);
+    int v = c.health > 5 ? c.health : 0;
+    CHECK(v == 7 && -c.health == -7 && !(c.health == 8));
+    auto set = [&](int n) { c.health = n; return c.health; };
+    CHECK(set(900) == 100);
+    c.ratio = 0.5;
+    CHECK(c.health == 50 && c.ratio == 0.5);
+
+    // the object is evaluated once
+    c.self().health += 1;
+    c.self().health++;
+    CHECK(c.calls == 2 && c.health == 52);
+
+    // objects reached in many ways
+    auto p = std::make_unique<Character>();
+    p->health = 900;
+    std::vector<Character> list(2);
+    for (auto& e : list) e.health = 300;
+    std::map<std::string, Character> map;
+    map["a"].health = -1;
+    std::vector<std::pair<int, Character>> pairs(1);
+    pairs[0].second.health = 1000;
+    Character array[2], *q = array;
+    (*q).health = 1000;
+    q[1].health = -5;
+    CHECK(p->health == 100 && list[1].health == 100 && map["a"].health == 0 && pairs[0].second.health == 100 && array[0].health == 100 && q[1].health == 0);
+    Party party;
+    party.reset();
+    party.at(2).health = -9;
+    party.leader.name = "boss";
+    CHECK(party.leader.health == 2 && party.members[1].health == 100 && party.members[2].health == 0 && party.rival->name == "boss!");
+    Hero hero;
+    hero.health = 300;
+    CHECK(hero.health == 100);
+    Plain plain;
+    plain.health = 500;
+    CHECK(plain.health == 500);
+
+    // templates: decided when they are instantiated
+    Box<Character> box;
+    Box<Plain> plain_box;
+    box.write(300);
+    plain_box.write(300);
+    CHECK(box.read() == 100 && plain_box.read() == 300);
+    write_any(c, 10);
+    write_any(plain, 10);
+    CHECK(read_any(c) == 13 && read_any(plain) == 13);
+
+    Value value;
+    value.value = 4;
+    SetOnly only;
+    only.x = 4;
+    only.x += 1;
+    Unique unique;
+    unique.p = std::make_unique<int>(3);
+    CHECK(value.value == 8 && only.x == 7 && *unique.p == 3 && Order().early() == 4);
+    a::S sa; b::S sb;
+    sa.v = 1; sb.v = 1;
+    CHECK(sa.v == 2 && sb.v == 1 && from_global == 100);
+
+    // shadowing and local classes
+    { Plain c; c.health = 700; CHECK(c.health == 700); }
+    struct Local { int n = 0; property n { get { return n; } set { n = value * 10; } } };
+    Local local;
+    local.n = 2;
+    CHECK(local.n == 20);
+    const Character& constant = c;
+    CHECK(constant.health == 13);
+    return 0;
+}

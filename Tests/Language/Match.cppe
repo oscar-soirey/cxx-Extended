@@ -1,0 +1,101 @@
+// match on types and values, as a statement and as an expression.
+#include "check.hpp"
+#include <any>
+#include <string>
+#include <variant>
+#include <vector>
+
+enum class Color { Red, Green, Blue };
+struct Shape { virtual ~Shape() = default; };
+struct Circle : Shape { int radius = 4; };
+struct Square : Shape { int side = 5; };
+
+int area(const Shape& shape) {
+    match shape {
+        Circle: return shape.radius * 3;
+        Square: return shape.side * shape.side;
+        default: return -1;
+    }
+}
+int area(Shape* shape) {
+    match shape {
+        Circle: return shape->radius * 3;
+        Square*: return shape->side * shape->side;
+        default: return -1;
+    }
+}
+int describe(dynamic v) {
+    match v {
+        int: {
+            int q = v;
+            return q;
+        }
+        std::string: return 1000 + (int)v.size();
+        const char*: return 3;
+        std::vector<int>: return (int)v.size();
+        _: return 4;
+    }
+}
+int add(int a, int b) { return a * 10 + b; }
+int evaluated = 0;
+int compute() { return ++evaluated; }
+struct Temperature { int degrees = 0; property degrees { get { return degrees; } set { degrees = value; } } };
+
+int main() {
+    CHECK(describe(7) == 7 && describe(std::string("ab")) == 1002 && describe("x") == 3 && describe(std::vector<int>{1, 2}) == 2 && describe(2.5) == 4);
+    Circle circle;
+    Square square;
+    CHECK(area(circle) == 12 && area(square) == 25 && area(Shape()) == -1 && area(&square) == 25);
+
+    // values, lists, ranges, guards
+    int hits = 0;
+    for (int i = 0; i < 20; ++i) {
+        match i {
+            case 0, 1: hits += 1;
+            case 5 ... 9: hits += 10;
+            int if (i % 2 == 1): hits += 100;
+            default: continue;
+        }
+    }
+    CHECK(hits == 2 + 50 + 100 * 6);
+    std::string text = "b";
+    match text { case "a": return 1; case "b", "c": text = "found"; default: return 1; }
+    CHECK(text == "found");
+    Color color = Color::Green;
+    std::string name = match color { case Color::Red => "red"; case Color::Green => "green"; default => "?"; };
+    CHECK(name == "green");
+
+    // std::variant and std::any
+    std::variant<int, std::string> variant = std::string("hey");
+    match variant { int: return 1; std::string: variant = text + "!"; }
+    CHECK(std::get<std::string>(variant) == "found!");
+    std::any any = 3.5;
+    match any { int: return 1; double: CHECK(any == 3.5); }
+
+    // any expression, evaluated once, named with `as`
+    match compute() * 2 as n { case 3: return 1; int: CHECK(n == 2); }
+    CHECK(evaluated == 1);
+    Temperature t;
+    match t.degrees { case 0: t.degrees = add(b=1, a=2); default: return 1; }
+    CHECK(t.degrees == 21);
+
+    // expressions, nested, with other features inside
+    dynamic value = 12;
+    std::string size = match value {
+        int if (value > 10) => match value { int if (value > 100) => "huge"; default => "big"; };
+        int => "small";
+        default => throw 1;
+    };
+    CHECK(size == "big");
+    CHECK((match value { int => add(b=value, a=1); default => 0; }) == 22);
+    CHECK_THROWS(std::runtime_error, [](dynamic v) { return match v { std::string => 1; }; }(4));
+
+    // break belongs to the loop, not to match
+    int stop = 0;
+    for (;; ++stop) { match stop { case 3: break; default: continue; } }
+    CHECK(stop == 3);
+    int match = 1; // still usable as a name
+    match += 2;
+    CHECK(match == 3);
+    return 0;
+}

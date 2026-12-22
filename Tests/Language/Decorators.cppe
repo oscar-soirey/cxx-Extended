@@ -1,0 +1,96 @@
+// Custom decorators: results, templates, parameters, methods, stacking.
+#include "check.hpp"
+#include <memory>
+#include <stdexcept>
+#include <string>
+
+std::string trace;
+int calls = 0;
+
+void @log(const char* tag, int times = 1) -> func(...) {
+    for (int i = 0; i < times; ++i) trace += tag;
+    func(...); // the result of a decorated function is kept
+    trace += ".";
+}
+int @twice() -> func(int x) { return func(x) + func(x); }
+auto @counted() -> func(...) { ++calls; return func(...); }
+template <class E> auto @retry(int attempts) -> func(...) {
+    for (int i = 1; i < attempts; ++i) {
+        try { return func(...); } catch (const E&) { ++calls; }
+    }
+    return func(...);
+}
+template <int N> void @repeat() -> func(...) { for (int i = 0; i < N; ++i) func(...); }
+void @guard(bool allowed) -> func(...) { if (!allowed) return; func(...); }
+
+@log("a")
+int add(int x, int y) { return x + y; }
+
+@log("b", 2)
+void nothing() { trace += "n"; }
+
+@twice
+int increment(int value) { return value + 1; }
+
+int failures = 2;
+@retry<std::runtime_error>(5)
+int flaky() { if (failures-- > 0) throw std::runtime_error("no"); return 42; }
+
+int runs = 0;
+@repeat<3> void run() { ++runs; }
+
+@log("1") @log("2")
+std::string stacked(const std::string& s) { return s + "!"; }
+
+@guard(false) int blocked() { return 9; }
+@counted std::unique_ptr<int> move_only(std::unique_ptr<int> p) { return p; }
+@counted int unnamed(int, int b = 3) { return b; }
+int slot = 1;
+@counted int& reference() { return slot; }
+template <class T> @counted T identity(T v) { return v; }
+@counted auto deduced(int a) { return a * 2.5; }
+@counted auto trailing(int a) -> long { return a; }
+
+namespace tools {
+void @scoped() -> func(...) { trace += "s"; func(...); }
+struct Machine {
+    int power = 5;
+    @scoped int get(int n) const { return power + n; }
+    @scoped static int make(int n) { return n; }
+    @counted virtual int over() { return 1; }
+    virtual ~Machine() = default;
+    int declared(int n);
+};
+struct Better : Machine { @counted int over() override { return 2; } };
+}
+@tools::scoped int tools::Machine::declared(int n) { return power * n; }
+
+int factorial_calls = 0;
+void @count_factorial() -> func(...) { ++factorial_calls; func(...); }
+@count_factorial int factorial(int n) { return n < 2 ? 1 : n * factorial(n - 1); }
+
+int main() {
+    CHECK(add(2, 3) == 5 && trace == "a.");
+    trace = "";
+    nothing();
+    CHECK(trace == "bbn.");
+    CHECK(increment(4) == 10);
+    CHECK(flaky() == 42 && calls == 2);
+    run();
+    CHECK(runs == 3);
+    trace = "";
+    CHECK(stacked("x") == "x!" && trace == "12..");
+    CHECK(blocked() == 0);
+    calls = 0;
+    CHECK(*move_only(std::make_unique<int>(3)) == 3 && unnamed(1) == 3 && unnamed(1, 4) == 4);
+    reference() = 8;
+    CHECK(slot == 8 && identity(std::string("t")) == "t" && deduced(2) == 5.0 && trailing(3) == 3 && calls == 7);
+    trace = "";
+    tools::Machine m;
+    CHECK(m.get(1) == 6 && tools::Machine::make(3) == 3 && m.declared(2) == 10 && trace == "sss");
+    tools::Better better;
+    tools::Machine& base = better;
+    CHECK(base.over() == 2);
+    CHECK(factorial(5) == 120 && factorial_calls == 5);
+    return 0;
+}

@@ -1,0 +1,61 @@
+// defer: runs at the end of the scope, in reverse order, on every exit path.
+#include "check.hpp"
+#include <stdexcept>
+#include <string>
+
+std::string trace;
+
+int exits(int how) {
+    defer { trace += "1"; }
+    defer trace += "2";
+    if (how == 0) return 0;
+    defer { trace += "3"; };
+    if (how == 1) return 1;
+    if (how == 2) throw std::runtime_error("x");
+    trace += "e";
+    return 2;
+}
+
+struct File {
+    int closed = 0;
+    void close() { ++closed; }
+    void use() { defer this->close(); defer { close(); } trace += "u"; }
+};
+template <class F> void each(F f) { for (int i = 0; i < 2; ++i) { defer f(i); trace += "b"; } }
+
+int main() {
+    exits(0);
+    CHECK(trace == "21");
+    trace = ""; exits(1);
+    CHECK(trace == "321");
+    trace = "";
+    CHECK_THROWS(std::runtime_error, exits(2));
+    CHECK(trace == "321");
+    trace = ""; exits(3);
+    CHECK(trace == "e321");
+
+    trace = "";
+    for (int i = 0; i < 3; ++i) {
+        defer { trace += std::to_string(i); }
+        if (i == 0) continue;
+        if (i == 2) break;
+        trace += "-";
+    }
+    CHECK(trace == "0-12");
+    trace = "";
+    auto lambda = [&] { defer { trace += "l"; for (int k = 0; k < 9; ++k) { if (k == 1) break; } } trace += "i"; };
+    lambda();
+    CHECK(trace == "il");
+    trace = "";
+    each([](int i) { trace += std::to_string(i); });
+    CHECK(trace == "b0b1");
+    File file;
+    file.use();
+    CHECK(file.closed == 2);
+    int* p = new int(3);
+    { defer delete p; }
+    int defer = 4; // still usable as a name
+    defer = defer + 1;
+    CHECK(defer == 5);
+    return 0;
+}

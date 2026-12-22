@@ -1,0 +1,20 @@
+// Introspectable enums, with or without @register.
+#include "check.hpp"
+#include <string>
+
+enum class Color { Red, Green = 4, Blue };
+enum Plain { First, Second = 1 << 3 };
+namespace ns { struct Owner { enum class Kind : unsigned char { A, B }; private: enum Hidden { X }; }; }
+@register enum class Marked { One, Two };
+
+int main() {
+    CHECK(stde::enum_to_string(Color::Green) == "Green" && stde::enum_to_string(Second) == "Second");
+    CHECK(stde::string_to_enum<Color>("Blue") == Color::Blue);
+    CHECK_THROWS(std::runtime_error, stde::string_to_enum<Color>("Pink"));
+    CHECK(!stde::enum_parse<Color>("Pink") && (stde::enum_parse<Color>("Red") ?? Color::Blue) == Color::Red);
+    CHECK(stde::enum_count<Color>() == 3 && stde::enum_names<Color>()[2] == "Blue" && stde::enum_values<Color>()[1] == Color::Green);
+    CHECK(stde::enum_has_value(Color::Red) && !stde::enum_has_value((Color)9) && stde::enum_has_name<Color>("Red"));
+    CHECK(stde::enum_to_string(ns::Owner::Kind::B) == "B" && stde::enum_to_string(Marked::Two) == "Two");
+    CHECK(stde::get_enum_info<Color>()->name == "Color");
+    return 0;
+}

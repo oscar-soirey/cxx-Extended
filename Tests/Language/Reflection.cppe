@@ -1,0 +1,75 @@
+// @register, @exposed, factories and get_member.
+#include "check.hpp"
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace game {
+@register class Entity {
+public:
+    @exposed int health = 3;
+    @exposed std::string name = "entity";
+    @exposed const int id = 7;
+    @exposed double speed = 1.5;
+    @exposed int area(int w, int h = 2) const { return w * h; }
+    @exposed std::string greet(const std::string& who) { return name + ">" + who; }
+    @exposed void grow(int& by) { health += by; by = 0; }
+    @exposed static int answer() { return 42; }
+    @exposed virtual int kind() { return 1; }
+    virtual ~Entity() = default;
+};
+@register class Boss : public Entity {
+public:
+    @exposed int phase = 1;
+    property phase { get { return phase; } set { phase = value > 3 ? 3 : value; } }
+    @exposed property bool enraged { get { return phase == 3; } }
+    int kind() override { return 2; }
+};
+@register struct NoDefault { NoDefault(int) {} };
+}
+@register struct Vec { @exposed int x = 0; @exposed Vec operator+(int n) const { Vec v; v.x = x + n; return v; } };
+
+int main() {
+    game::Entity* e = stde::factory_new("game::Entity");
+    e->get_member("health") = 4;
+    int health = e->get_member("health");
+    CHECK(health == 4 && e->health == 4);
+    e->get_member("name") = "bob";
+    e->get_member("speed") = 2; // converted
+    CHECK(e->name == "bob" && e->speed == 2.0 && e->get_member("name").as<std::string>() == "bob");
+    CHECK_THROWS(std::runtime_error, e->get_member("id") = 3);
+    CHECK_THROWS(std::runtime_error, e->get_member("nope").get());
+    CHECK((int)e->get_member("id") == 7);
+
+    CHECK(e->get_member("area")(3, 4).as<int>() == 12 && e->get_member("area")(3) == 6);
+    CHECK_THROWS(std::runtime_error, e->get_member("area")());
+    CHECK(e->get_member("greet")("al") == "bob>al" && e->get_member("answer")() == 42);
+    int by = 5;
+    e->get_member("grow")(by);
+    CHECK(by == 0 && e->health == 9);
+    delete e;
+
+    // base class pointers: the real class is described
+    std::string dynamic_name = "game::Boss";
+    std::unique_ptr<game::Entity> boss = stde::factory_unique<game::Entity>(dynamic_name);
+    boss->get_member("phase") = 12;
+    CHECK((int)boss->get_member("phase") == 3 && (bool)boss->get_member("enraged") && boss->get_member("kind")() == 2);
+    boss->get_member("health") = 1;
+    CHECK(boss->health == 1);
+    game::Boss* second = new stde::factory_find("game::Boss")();
+    CHECK(second->phase == 1);
+    delete second;
+    CHECK_THROWS(std::runtime_error, (Vec*)stde::factory_new("game::Boss"));
+    CHECK_THROWS(std::runtime_error, stde::factory_new("Unknown"));
+    CHECK_THROWS(std::runtime_error, stde::factory_new("game::NoDefault"));
+
+    CHECK(stde::is_registered("Vec") && stde::class_names().size() == 4);
+    std::vector<std::string> members = stde::member_names("game::Boss");
+    CHECK(members[0] == "phase" && members[1] == "enraged" && members[2] == "health");
+    Vec v;
+    v.x = 1;
+    CHECK(v.get_member("operator+")(4).as<Vec>().x == 5);
+    game::Entity* nothing = nullptr;
+    CHECK_THROWS(std::runtime_error, nothing->get_member("health").get());
+    return 0;
+}

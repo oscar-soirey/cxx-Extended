@@ -1,0 +1,39 @@
+// dynamic values.
+#include "check.hpp"
+#include <any>
+#include <sstream>
+#include <string>
+#include <vector>
+
+dynamic pick(int i) { if (i == 0) return 4; if (i == 1) return std::string("s"); return 2.5; }
+void change(dynamic& v) { v = "changed"; }
+struct Holder { dynamic value = 1; std::vector<dynamic> list; };
+
+int main() {
+    dynamic v = 42;
+    CHECK(v.is<int>() && v.as<int>() == 42 && !v.is<float>());
+    CHECK_THROWS(std::bad_any_cast, v.as<float>());
+    CHECK(v.to<double>() == 42.0 && v.get_if<std::string>() == nullptr);
+    v = 3.14f;
+    CHECK(v.is<float>());
+    v = std::string("hello");
+    CHECK(v.as<std::string>() == "hello" && v == "hello" && v != "x");
+    change(v);
+    CHECK(v.is<const char*>() && v.to<std::string>() == "changed");
+    std::vector<dynamic> values = {42, 3.14f, "hello", true};
+    CHECK(values.size() == 4 && values[3].as<bool>());
+    CHECK(pick(0) == 4 && pick(1) == "s" && pick(2) == 2.5);
+    Holder h;
+    h.list.push_back(std::string("x"));
+    CHECK(h.value == 1 && h.list[0] == "x");
+    // arithmetic and comparisons
+    dynamic a = 7, b = 2;
+    CHECK(a + b == 9 && a - b == 5 && a * b == 14 && a / b == 3 && a / 2.0 == 3.5 && a > b && b <= 2);
+    CHECK((a + b).is<int>() && dynamic("a") + "b" == "ab");
+    CHECK_THROWS(std::runtime_error, a + "x");
+    CHECK_THROWS(std::runtime_error, a / 0);
+    std::ostringstream out;
+    out << a << ' ' << dynamic("t") << ' ' << dynamic(true) << ' ' << dynamic();
+    CHECK(out.str() == "7 t true null" && !dynamic() && dynamic(0));
+    return 0;
+}
