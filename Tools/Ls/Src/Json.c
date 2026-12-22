@@ -78,6 +78,7 @@ static char *parse_string_raw(JsonParser *jp) {
     return str_take(&s);
 }
 
+/* On invalid JSON, sets jp->failed: json_parse then frees everything. */
 static Json *parse_value(JsonParser *jp, int depth) {
     Json *j = NULL;
     const char *begin;
@@ -165,6 +166,7 @@ Json *json_get(const Json *obj, const char *key) {
     return NULL;
 }
 
+/* json_path(j, "a.b.c") is j["a"]["b"]["c"], or NULL. */
 Json *json_path(const Json *obj, const char *path) {
     char part[128];
     const Json *cur = obj;
@@ -202,6 +204,7 @@ size_t json_array_len(const Json *arr) {
     return n;
 }
 
+/* Writes a string between quotes, with its escapes. */
 void json_put_string(Str *out, const char *s) {
     str_ch(out, '"');
     for (; s && *s; ++s) {
