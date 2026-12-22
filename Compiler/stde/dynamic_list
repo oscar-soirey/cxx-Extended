@@ -1,0 +1,102 @@
+// <dynamic_list> - a list of values of different types.
+//
+//   stde::DynamicList list = {42, "hello", 3.14};
+//   list.push(std::string("world"));
+//   for (int n : list.of<int>()) ...           // only the ints
+//   for (const auto& v : list) match v { ... } // every element
+
+#ifndef CXXE_STDE_DYNAMIC_LIST
+#define CXXE_STDE_DYNAMIC_LIST
+
+#include "cxxe_runtime.hpp"
+
+#include <initializer_list>
+#include <stdexcept>
+#include <vector>
+
+namespace stde {
+
+class DynamicList {
+    std::vector<DynamicValue> items_;
+
+public:
+    using value_type = DynamicValue;
+    using iterator = std::vector<DynamicValue>::iterator;
+    using const_iterator = std::vector<DynamicValue>::const_iterator;
+
+    DynamicList() = default;
+    DynamicList(std::initializer_list<DynamicValue> items) : items_(items) {}
+
+    std::size_t size() const noexcept { return items_.size(); }
+    bool empty() const noexcept { return items_.empty(); }
+    void clear() noexcept { items_.clear(); }
+    void reserve(std::size_t n) { items_.reserve(n); }
+
+    iterator begin() noexcept { return items_.begin(); }
+    iterator end() noexcept { return items_.end(); }
+    const_iterator begin() const noexcept { return items_.begin(); }
+    const_iterator end() const noexcept { return items_.end(); }
+
+    DynamicValue& operator[](std::size_t i) { return items_[i]; }
+    const DynamicValue& operator[](std::size_t i) const { return items_[i]; }
+    /// Element i; throws std::out_of_range.
+    DynamicValue& at(std::size_t i) { return items_.at(i); }
+    const DynamicValue& at(std::size_t i) const { return items_.at(i); }
+    /// Element i as a T; throws std::out_of_range or std::bad_any_cast.
+    template <class T>
+    T& at(std::size_t i) { return items_.at(i).template as<T>(); }
+    template <class T>
+    const T& at(std::size_t i) const { return items_.at(i).template as<T>(); }
+
+    DynamicValue& push(DynamicValue value) {
+        items_.push_back(std::move(value));
+        return items_.back();
+    }
+    void push_back(DynamicValue value) { push(std::move(value)); }
+    DynamicValue pop() {
+        if (items_.empty()) throw std::out_of_range("CXXE: pop on an empty dynamic_list");
+        DynamicValue last = std::move(items_.back());
+        items_.pop_back();
+        return last;
+    }
+    void insert(std::size_t i, DynamicValue value) {
+        if (i > items_.size()) throw std::out_of_range("CXXE: insert position out of range");
+        items_.insert(items_.begin() + static_cast<std::ptrdiff_t>(i), std::move(value));
+    }
+    void erase(std::size_t i) {
+        if (i >= items_.size()) throw std::out_of_range("CXXE: erase position out of range");
+        items_.erase(items_.begin() + static_cast<std::ptrdiff_t>(i));
+    }
+
+    /// Copies of the elements that are exactly T, in order.
+    template <class T>
+    std::vector<T> of() const {
+        std::vector<T> out;
+        for (const auto& item : items_) if (const T* p = item.template get_if<T>()) out.push_back(*p);
+        return out;
+    }
+    /// Calls f(T&) for each element that is a T.
+    template <class T, class F>
+    void each(F&& f) { for (auto& item : items_) if (T* p = item.template get_if<T>()) f(*p); }
+    template <class T>
+    std::size_t count() const {
+        std::size_t n = 0;
+        for (const auto& item : items_) n += item.template is<T>();
+        return n;
+    }
+    template <class T>
+    bool contains() const { return count<T>() != 0; }
+    /// Removes the elements of type T and returns how many there were.
+    template <class T>
+    std::size_t remove() {
+        const std::size_t before = items_.size();
+        std::vector<DynamicValue> kept;
+        for (auto& item : items_) if (!item.template is<T>()) kept.push_back(std::move(item));
+        items_ = std::move(kept);
+        return before - items_.size();
+    }
+};
+
+} // namespace stde
+
+#endif // CXXE_STDE_DYNAMIC_LIST
