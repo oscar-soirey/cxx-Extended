@@ -1,0 +1,8 @@
+safe int f() {
+    int* p = nullptr;
+    {
+        int x = 3;
+        p = &x;
+    }
+    return *p; // error: 'p' refers to 'x', which no longer exists here
+}

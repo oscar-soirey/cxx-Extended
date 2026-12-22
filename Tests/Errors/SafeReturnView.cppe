@@ -1,0 +1,6 @@
+#include <string>
+#include <string_view>
+safe std::string_view f(std::string s) {
+    std::string_view v = s;
+    return v; // error: the function returns a reference to 's', which is destroyed when it ends
+}

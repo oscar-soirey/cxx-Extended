@@ -1,0 +1,4 @@
+safe auto f() {
+    int n = 1;
+    return [&] { return n; }; // error: the function returns a reference to 'n', which is destroyed when it ends
+}

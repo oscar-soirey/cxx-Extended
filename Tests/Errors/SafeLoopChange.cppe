@@ -1,0 +1,6 @@
+#include <vector>
+safe void f(std::vector<int>& v) {
+    for (int x : v) {
+        if (x > 2) v.push_back(x); // error: 'v' is modified while the loop goes through it
+    }
+}

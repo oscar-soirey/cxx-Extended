@@ -1,0 +1,9 @@
+#include <string>
+#include <vector>
+struct Team { std::vector<std::string> names; };
+safe std::size_t f(Team& team) {
+    auto& names = team.names;
+    const std::string* p = &names[0];
+    team.names.clear();
+    return p->size(); // error: 'p' may be invalid: it refers to 'team', which was modified on line 7
+}

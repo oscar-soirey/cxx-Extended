@@ -1,0 +1,5 @@
+#include <string>
+safe const std::string& f() {
+    std::string s = "a";
+    return s; // error: the function returns a reference to 's', which is destroyed when it ends
+}

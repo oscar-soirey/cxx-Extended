@@ -1,0 +1,5 @@
+#include <vector>
+safe void f(std::vector<int*>& out) {
+    int x = 3;
+    out.push_back(&x); // error: the address of 'x' is stored in 'out', which lives longer
+}

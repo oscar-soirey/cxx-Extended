@@ -1,0 +1,8 @@
+#include <vector>
+void use(std::vector<int>::iterator it);
+safe void f() {
+    std::vector<int> v = {1};
+    auto it = v.begin();
+    v.clear();
+    use(it); // error: 'it' may be invalid: it refers to 'v', which was modified on line 6
+}

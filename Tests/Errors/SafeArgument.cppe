@@ -1,0 +1,8 @@
+#include <vector>
+void refill(std::vector<int>& v, int n);
+safe int f() {
+    std::vector<int> v = {1};
+    const int& a = v[0];
+    refill(v, 2);
+    return a; // error: 'a' may be invalid: it refers to 'v', which was modified on line 6
+}

@@ -1,0 +1,7 @@
+safe class A {
+    int* kept = nullptr;
+    void f() {
+        int x = 3;
+        kept = &x; // error: the address of 'x' is stored in 'kept', which lives longer
+    }
+};
