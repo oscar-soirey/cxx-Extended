@@ -29,7 +29,7 @@ def check(cxxe, path):
     except subprocess.TimeoutExpired:
         return "timeout"
     if done.returncode:
-        return done.stderr.decode("utf-8", "replace").strip().splitlines()[-1]
+        return (done.stderr.decode("utf-8", "replace").strip().splitlines() or [f"exit code {done.returncode}"])[-1]
     source = path.read_bytes()
     if done.stdout.replace(b"\r\n", b"\n") != source.replace(b"\r\n", b"\n"):
         return "modified"
