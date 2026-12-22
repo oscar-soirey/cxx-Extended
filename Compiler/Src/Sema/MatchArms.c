@@ -80,6 +80,11 @@ size_t match_arms(const IR *ir, const IRNode *node, MatchArm **out) {
         if (body == TOK_NONE) ir_die_at(ir, i, "expected a pattern (a type, 'case value' or 'default') followed by '%s' in match", expression ? "=>" : ":");
         if (n && arms[n - 1].is_default && arms[n - 1].guard_a == TOK_NONE) ir_die_at(ir, i, "'default' must be the last case of a match");
         arm.body_a = body;
+        if (!expression && body < close) {
+            MatchArm next;
+            if (read_pattern(ir, body, close, 0, &next) != TOK_NONE)
+                ir_die_at(ir, body, "an empty case does not continue in the next one: separate the patterns with ',' or write ';' to do nothing");
+        }
         /* The body runs to the next arm: try after each `;` or `}`. */
         for (j = body; j < close; ++j) {
             MatchArm next;

@@ -1,0 +1,3 @@
+int f(int v) {
+    match v { case 1: case 2: return 1; default: return 0; } // error: an empty case does not continue in the next one
+}
