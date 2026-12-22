@@ -1,0 +1,430 @@
+// <task> - work running in parallel on a shared pool of threads.
+//
+//   auto total = spawn compute(data);      // starts now, on another thread
+//   ...
+//   use(total.get());                      // waits for the result
+//
+//   parallel for (auto& image : images) resize(image);
+//   parallel { spawn load(a); spawn load(b); }   // waits for both
+//
+// spawn, parallel and lock are C++Extended syntax; this header is included
+// automatically by the files that use them. The functions below can also be
+// called from plain C++.
+//
+// Tasks never outlive the object that represents them: the destructor of Task
+// waits. What a task throws comes out of get(), or of the parallel construct.
+
+#ifndef CXXE_STDE_TASK
+#define CXXE_STDE_TASK
+
+#include <algorithm>
+#include <atomic>
+#include <condition_variable>
+#include <cstddef>
+#include <deque>
+#include <exception>
+#include <functional>
+#include <iterator>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <stdexcept>
+#include <thread>
+#include <tuple>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
+namespace stde {
+
+namespace detail {
+
+/// A piece of work. It is run once, by the first thread that claims it.
+class Job {
+    enum Phase { Waiting, Running, Done };
+    std::atomic<int> phase_{Waiting};
+    std::mutex mutex_;
+    std::condition_variable finished_;
+
+protected:
+    std::exception_ptr error_;
+    virtual void work() = 0;
+
+public:
+    virtual ~Job() = default;
+    bool done() const noexcept { return phase_.load(std::memory_order_acquire) == Done; }
+    std::exception_ptr error() const noexcept { return error_; }
+
+    /// Runs the work unless another thread already took it.
+    bool try_run() {
+        int expected = Waiting;
+        if (!phase_.compare_exchange_strong(expected, Running)) return false;
+        try { work(); } catch (...) { error_ = std::current_exception(); }
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            phase_.store(Done, std::memory_order_release);
+        }
+        finished_.notify_all();
+        return true;
+    }
+    void wait();
+};
+
+/// Threads shared by the whole program. There are as many running as the
+/// processor can execute at once; a thread that waits is replaced meanwhile,
+/// so that tasks waiting for one another cannot block the pool.
+class Pool {
+    std::mutex mutex_;
+    std::condition_variable available_;
+    std::deque<std::shared_ptr<Job>> queue_;
+    std::vector<std::thread> threads_;
+    std::size_t idle_ = 0;    // threads waiting for a job
+    std::size_t blocked_ = 0; // threads of the pool waiting inside a job
+    bool stopping_ = false;
+
+    static bool& in_pool() {
+        static thread_local bool value = false;
+        return value;
+    }
+
+    /// Starts a thread if there is work and fewer than width() are running.
+    void add_thread_if_needed() {
+        if (queue_.empty() || idle_ >= queue_.size() || threads_.size() - blocked_ >= width()) return;
+        threads_.emplace_back([this] { run(); });
+    }
+
+    void run() {
+        in_pool() = true;
+        std::unique_lock<std::mutex> lock(mutex_);
+        for (;;) {
+            ++idle_;
+            available_.wait(lock, [this] { return stopping_ || !queue_.empty(); });
+            --idle_;
+            if (queue_.empty()) return; // stopping
+            const std::shared_ptr<Job> job = std::move(queue_.front());
+            queue_.pop_front();
+            lock.unlock();
+            job->try_run();
+            lock.lock();
+        }
+    }
+
+    Pool() = default;
+
+public:
+    Pool(const Pool&) = delete;
+    Pool& operator=(const Pool&) = delete;
+    ~Pool() {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            stopping_ = true;
+        }
+        available_.notify_all();
+        for (auto& thread : threads_) thread.join();
+    }
+
+    static Pool& instance() {
+        static Pool pool;
+        return pool;
+    }
+    /// Number of tasks that run at the same time.
+    static std::size_t width() {
+        static const std::size_t n = std::max(1u, std::thread::hardware_concurrency());
+        return n;
+    }
+
+    void add(std::shared_ptr<Job> job) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        queue_.push_back(std::move(job));
+        add_thread_if_needed();
+        available_.notify_one();
+    }
+    /// Around an operation that waits: lets another thread work meanwhile.
+    class Blocking {
+        const bool active_ = in_pool();
+
+    public:
+        Blocking() {
+            if (!active_) return;
+            Pool& pool = instance();
+            std::lock_guard<std::mutex> lock(pool.mutex_);
+            ++pool.blocked_;
+            pool.add_thread_if_needed();
+        }
+        ~Blocking() {
+            if (!active_) return;
+            Pool& pool = instance();
+            std::lock_guard<std::mutex> lock(pool.mutex_);
+            --pool.blocked_;
+        }
+        Blocking(const Blocking&) = delete;
+        Blocking& operator=(const Blocking&) = delete;
+    };
+};
+
+/// Waits for the end. A job that has not started runs right here: a task can
+/// wait for the ones it started without holding a thread for nothing.
+inline void Job::wait() {
+    if (done() || try_run()) return;
+    const Pool::Blocking blocking;
+    std::unique_lock<std::mutex> lock(mutex_);
+    finished_.wait(lock, [this] { return done(); });
+}
+
+template <class T>
+class ResultJob : public Job {
+public:
+    std::optional<T> result;
+};
+template <>
+class ResultJob<void> : public Job {};
+
+template <class T, class F>
+class FunctionJob final : public ResultJob<T> {
+    std::optional<F> function_;
+
+    void work() override {
+        // what the function holds is released as soon as it is over
+        struct Release { std::optional<F>& f; ~Release() { f.reset(); } } release{function_};
+        if constexpr (std::is_void_v<T>) (*function_)(); else this->result.emplace((*function_)());
+    }
+
+public:
+    explicit FunctionJob(F function) : function_(std::move(function)) {}
+};
+
+} // namespace detail
+
+/// Work started by spawn, and its future result. The destructor waits for the
+/// end of the work.
+template <class T = void>
+class [[nodiscard]] Task {
+    std::shared_ptr<detail::ResultJob<T>> job_;
+
+    friend class TaskGroup;
+
+public:
+    using value_type = T;
+
+    Task() = default;
+    explicit Task(std::shared_ptr<detail::ResultJob<T>> job) : job_(std::move(job)) {}
+    Task(Task&&) noexcept = default;
+    Task& operator=(Task&& other) noexcept {
+        if (this != &other) {
+            wait();
+            job_ = std::move(other.job_);
+        }
+        return *this;
+    }
+    ~Task() { wait(); }
+
+    /// Is there a result to get?
+    bool valid() const noexcept { return job_ != nullptr; }
+    /// Is the work over?
+    bool ready() const noexcept { return job_ && job_->done(); }
+    void wait() const { if (job_) job_->wait(); }
+
+    /// Waits, then gives the result or throws what the work threw. The result
+    /// is moved out: it can only be taken once.
+    T get() {
+        if (!job_) throw std::logic_error("CXXE: the result of this task was already taken");
+        const auto job = std::move(job_);
+        job->wait();
+        if (job->error()) std::rethrow_exception(job->error());
+        if constexpr (!std::is_void_v<T>) return std::move(*job->result);
+    }
+};
+
+namespace detail {
+/// How a task keeps an argument: a copy, or a reference to the variables that
+/// cannot be copied, such as mutexes.
+template <class Arg>
+using Kept = std::conditional_t<std::is_lvalue_reference_v<Arg> && !std::is_copy_constructible_v<std::decay_t<Arg>>, Arg, std::decay_t<Arg>>;
+} // namespace detail
+
+/// Runs f(args...) on another thread. The arguments are copied (or moved) into
+/// the task: use std::ref(x) to let it modify a variable.
+template <class F, class... Args>
+auto spawn(F&& f, Args&&... args) {
+    auto call = [f = std::decay_t<F>(std::forward<F>(f)), values = std::tuple<detail::Kept<Args&&>...>(std::forward<Args>(args)...)]() mutable -> decltype(auto) {
+        return std::apply(std::move(f), std::move(values));
+    };
+    using T = std::decay_t<decltype(call())>;
+    auto job = std::make_shared<detail::FunctionJob<T, decltype(call)>>(std::move(call));
+    detail::Pool::instance().add(job);
+    return Task<T>(std::move(job));
+}
+
+/// Number of tasks that run at the same time.
+inline std::size_t parallel_width() { return detail::Pool::width(); }
+
+/// Around a call that waits for something else than a task or a channel (a
+/// network, a user): the pool runs other tasks meanwhile.
+template <class F>
+decltype(auto) blocking(F&& f) {
+    const detail::Pool::Blocking scope;
+    return std::forward<F>(f)();
+}
+
+/// Tasks waited for together. This is what `parallel { ... }` uses.
+class TaskGroup {
+    std::mutex mutex_;
+    std::vector<std::shared_ptr<detail::Job>> jobs_;
+
+    void finish() noexcept {
+        // a task may add others while it runs
+        for (std::size_t i = 0;; ++i) {
+            std::shared_ptr<detail::Job> job;
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                if (i == jobs_.size()) return;
+                job = jobs_[i];
+            }
+            job->wait();
+        }
+    }
+
+public:
+    /// Waits for the group when an exception leaves the scope: the tasks may
+    /// use its variables.
+    class Guard {
+        TaskGroup* group_;
+        int exceptions_ = std::uncaught_exceptions();
+
+    public:
+        explicit Guard(TaskGroup* group) : group_(group) {}
+        Guard(const Guard&) = delete;
+        Guard& operator=(const Guard&) = delete;
+        ~Guard() { if (std::uncaught_exceptions() > exceptions_) group_->finish(); }
+    };
+
+    TaskGroup() = default;
+    TaskGroup(const TaskGroup&) = delete;
+    TaskGroup& operator=(const TaskGroup&) = delete;
+    ~TaskGroup() { finish(); }
+
+    template <class T>
+    Guard add(Task<T> task) {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            jobs_.push_back(std::move(task.job_));
+        }
+        return Guard(this);
+    }
+    /// Waits for every task, then throws the first error in the order they were
+    /// added.
+    void wait() {
+        finish();
+        std::vector<std::shared_ptr<detail::Job>> jobs;
+        jobs.swap(jobs_);
+        for (const auto& job : jobs) if (job->error()) std::rethrow_exception(job->error());
+    }
+};
+
+/// Calls f(first, last) on several threads until 0..count has been covered.
+/// After an error no new part is started, and the error is thrown here.
+template <class F>
+void parallel_chunks(std::size_t count, F&& f) {
+    const std::size_t width = std::min(parallel_width(), count);
+    if (width <= 1) { // nothing to share
+        if (count) f(std::size_t(0), count);
+        return;
+    }
+    // several parts per thread, for the works whose duration varies
+    const std::size_t size = std::max<std::size_t>(1, count / (width * 8));
+    std::atomic<std::size_t> next{0};
+    std::atomic<bool> failed{false};
+    const auto work = [&] {
+        while (!failed) {
+            const std::size_t first = next.fetch_add(size);
+            if (first >= count) return;
+            try { f(first, std::min(count, first + size)); } catch (...) { failed = true; throw; }
+        }
+    };
+    TaskGroup group;
+    for (std::size_t i = 1; i < width; ++i) group.add(spawn([&work] { work(); }));
+    std::exception_ptr error;
+    try { work(); } catch (...) { error = std::current_exception(); }
+    if (error) std::rethrow_exception(error); // the group waits first
+    group.wait();
+}
+
+/// Results of f on each element, in order.
+template <class Range, class F>
+auto parallel_map(Range&& range, F&& f) {
+    using std::begin;
+    using std::end;
+    using T = std::decay_t<decltype(f(*begin(range)))>;
+    static_assert(!std::is_same_v<T, bool>, "std::vector<bool> cannot be written by several threads: return a char");
+    const auto first = begin(range);
+    const auto count = static_cast<std::size_t>(std::distance(first, end(range)));
+    std::vector<std::optional<T>> results(count);
+    parallel_chunks(count, [&](std::size_t a, std::size_t b) {
+        auto it = std::next(first, static_cast<std::ptrdiff_t>(a));
+        for (; a < b; ++a, ++it) results[a].emplace(f(*it));
+    });
+    std::vector<T> out;
+    out.reserve(count);
+    for (auto& result : results) out.push_back(std::move(*result));
+    return out;
+}
+
+/// Combines the elements: parallel_reduce(numbers, 0, std::plus<>()). The
+/// operation must be associative, and `identity` must not change a value it is
+/// combined with. The order of the elements is kept.
+template <class Range, class T, class Operation>
+T parallel_reduce(Range&& range, T identity, Operation operation) {
+    using std::begin;
+    using std::end;
+    const auto first = begin(range);
+    const auto count = static_cast<std::size_t>(std::distance(first, end(range)));
+    std::mutex mutex;
+    std::vector<std::pair<std::size_t, T>> parts;
+    parallel_chunks(count, [&](std::size_t a, std::size_t b) {
+        const std::size_t start = a;
+        T value = identity;
+        for (auto it = std::next(first, static_cast<std::ptrdiff_t>(a)); a < b; ++a, ++it) value = operation(std::move(value), *it);
+        std::lock_guard<std::mutex> lock(mutex);
+        parts.emplace_back(start, std::move(value));
+    });
+    std::sort(parts.begin(), parts.end(), [](const auto& x, const auto& y) { return x.first < y.first; });
+    for (auto& part : parts) identity = operation(std::move(identity), std::move(part.second));
+    return identity;
+}
+
+/// Sorts like std::sort, on several threads.
+template <class Iterator, class Less = std::less<>>
+void parallel_sort(Iterator first, Iterator last, Less less = {}) {
+    const auto count = last - first;
+    if (count < 4096) { std::sort(first, last, less); return; }
+    const Iterator middle = first + count / 2;
+    {
+        auto left = spawn([=] { parallel_sort(first, middle, less); });
+        parallel_sort(middle, last, less);
+        left.get();
+    }
+    std::inplace_merge(first, middle, last, less);
+}
+
+namespace detail {
+
+/// Number of turns of `for (i = first; i < last; i += step)`. `inclusive`: <= or >=.
+template <class A, class B>
+std::size_t loop_count(const A& first, const B& last, long long step, bool inclusive) {
+    const long long a = static_cast<long long>(first), b = static_cast<long long>(last);
+    if (step == 0) throw std::invalid_argument("CXXE: the step of a parallel for is 0");
+    const long long distance = step > 0 ? b - a : a - b, size = step > 0 ? step : -step;
+    if (distance < 0 || (distance == 0 && !inclusive)) return 0;
+    return static_cast<std::size_t>(inclusive ? distance / size + 1 : (distance + size - 1) / size);
+}
+template <class T, class A>
+auto loop_value(const A& first, std::size_t turn, long long step) {
+    using V = std::conditional_t<std::is_void_v<T>, A, T>;
+    return static_cast<V>(static_cast<long long>(first) + static_cast<long long>(turn) * step);
+}
+
+} // namespace detail
+
+} // namespace stde
+
+#endif // CXXE_STDE_TASK
