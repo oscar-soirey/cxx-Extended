@@ -8,6 +8,8 @@ static void drop_diagnostic(void *ctx, int severity, const char *path, unsigned 
     (void)ctx; (void)severity; (void)path; (void)line; (void)column; (void)message;
 }
 
+/* The compiler ends the program at the first error. Here it must come back
+   instead: runs fn and returns 1 if it stopped on an error. */
 int guard_run(void (*fn)(void *), void *arg, CxxeDiagnosticHook hook, void *ctx) {
     jmp_buf jb;
     jmp_buf *prev_jmp = g_cxxe_fatal_jmp;
