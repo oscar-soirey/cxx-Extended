@@ -117,8 +117,22 @@ typedef enum {
     N_NULL_SAFE,
     N_COALESCE,
     N_INTERP_STRING,
+    N_SAFE,       /* the word safe or unsafe */
+    N_SAFE_CHECK, /* expression checked at run time; aux: SafeCheck */
     N_UNKNOWN
 } NodeKind;
+
+/* What a N_SAFE_CHECK verifies. When several cover the same tokens, the first
+   of this list is the outermost. */
+typedef enum {
+    SC_VIEW,       /* does not make a view of a temporary */
+    SC_SUM,        /* left operand of + or -; tok_a..tok_b is the right one */
+    SC_NO_POINTER, /* operand of ++ -- += -= */
+    SC_NON_EMPTY,  /* object of .front(), .pop_back()... */
+    SC_DEREF,      /* pointer or optional that is dereferenced */
+    SC_INDEX,      /* object[index]; tok_a: `[` */
+    SC_INIT        /* variable without initialiser: gets {} */
+} SafeCheck;
 
 /* Member access (N_FIELD_DECL, N_METHOD, N_PROPERTY, nested types) */
 #define NF_ACCESS_MASK         0x00000003u
@@ -171,6 +185,7 @@ typedef struct {
          property accesses  tok_a separator (`.` `->` `?->`), tok_b operator
          defer              tok_a, tok_b first and last token of the body
          match              tok_a last token of the subject, tok_b `{`
+         safe, unsafe       tok_a..tok_b what the word applies to, aux 1 or 0
          null-safe chains   tok_a the `?->`; coalescing: tok_a the `??` */
     uint64_t tok_a;
     uint64_t tok_b;
