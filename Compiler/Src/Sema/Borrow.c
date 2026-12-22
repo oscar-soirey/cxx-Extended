@@ -94,6 +94,8 @@ static void walk_expression(Walk *w, size_t a, size_t b);
 /* States                                                                     */
 /* ------------------------------------------------------------------------- */
 
+/* Variables and loans are discovered along the way: the states grow with
+   them. The new entries are zero: usable, inactive. */
 static void state_reserve(State *s, size_t vars, size_t loans) {
     if (vars > s->var_n) {
         s->vars = (VarState *)xrealloc(s->vars, vars * sizeof(*s->vars));
@@ -128,6 +130,7 @@ static void state_set(State *s, State value) {
     *s = value;
 }
 
+/* State of a point that cannot be reached: merging it changes nothing. */
 static State state_dead(void) {
     State s;
     memset(&s, 0, sizeof(s));
@@ -155,6 +158,8 @@ static size_t find_var(const Walk *w, const char *name) {
     return TOK_NONE;
 }
 
+/* Adds a variable, or brings back the same one when a loop is walked again:
+   it is identified by its token. */
 static size_t declare(Walk *w, const char *name, size_t token, VarKind kind) {
     size_t i;
     Var *v;
@@ -187,6 +192,7 @@ static size_t var_at(const Walk *w, size_t i) {
     return is_variable_use(w, i) ? find_var(w, tok_text(w->tv, i)) : TOK_NONE;
 }
 
+/* Activates the loan, after creating it if it was not met before. */
 static void add_loan(Walk *w, size_t holder, const Loan *l) {
     size_t i;
     for (i = 0; i < w->loan_n; ++i) {
@@ -226,6 +232,8 @@ static void list_free(LoanList *list) {
     list->n = 0;
 }
 
+/* The part `path` of the owner has changed or disappeared: the holders of
+   what depends on it cannot be used any more. */
 static void break_loans_of(Walk *w, size_t owner, const char *path, Cause cause, size_t token) {
     size_t i, len = strlen(path);
     for (i = 0; i < w->loan_n; ++i) {
@@ -247,6 +255,7 @@ static void break_loans_of(Walk *w, size_t owner, const char *path, Cause cause,
 
 static unsigned line_of(const Walk *w, size_t token) { return (unsigned)w->tv->v[token].line; }
 
+/* Reports the use of a variable that was moved, or whose loan is broken. */
 static void check_use(Walk *w, size_t var, size_t token) {
     static const char *const how[] = { "modified", "moved", "destroyed at the end of its scope" };
     const VarState *s;
@@ -266,6 +275,8 @@ static void check_use(Walk *w, size_t var, size_t token) {
 /* What an expression refers to                                               */
 /* ------------------------------------------------------------------------- */
 
+/* Methods of the standard library that do not free or move the content of
+   their object. Used when cxxe does not know the class. */
 static int is_harmless_method(const char *m) {
     static const char *const names[] = { "size", "empty", "length", "capacity", "begin", "end", "cbegin", "cend", "rbegin", "rend", "crbegin", "crend",
         "at", "data", "c_str", "find", "rfind", "find_if", "find_first_of", "find_last_of", "find_first_not_of", "find_last_not_of", "count", "contains",
@@ -333,6 +344,8 @@ static int owns_pointee(const Walk *w, size_t x) {
 
 static const char *path_of(const Place *p) { return p->path.data ? p->path.data : ""; }
 
+/* Reads `v.items[i].name.size()`: variable v, path ".items[].name", method
+   size. */
 static Place read_place(const Walk *w, size_t a, size_t b) {
     const TokenVec *tv = w->tv;
     Place p;
@@ -635,6 +648,7 @@ static void lend_addresses(const Walk *w, size_t a, size_t b, LoanList *out) {
 /* Expressions                                                                */
 /* ------------------------------------------------------------------------- */
 
+/* A change made through a reference concerns the object it refers to. */
 static void change_place(Walk *w, const Place *p, size_t token) {
     LoanList list = { NULL, 0 };
     size_t i;
@@ -651,6 +665,8 @@ static void change_place(Walk *w, const Place *p, size_t token) {
     }
 }
 
+/* std::move(x) or std::forward<T>(x): gives x, and the closing parenthesis.
+   TOK_NONE for anything else. */
 static size_t moved_variable(const Walk *w, size_t i, size_t b, size_t *close) {
     const TokenVec *tv = w->tv;
     size_t open;
@@ -662,6 +678,7 @@ static size_t moved_variable(const Walk *w, size_t i, size_t b, size_t *close) {
     return var_at(w, open + 1);
 }
 
+/* Numbers, pointers and views are copied by a move: they stay usable. */
 static void move_variable(Walk *w, size_t var, size_t token) {
     size_t i;
     if (w->vars[var].copied || w->vars[var].kind == POINTER || w->vars[var].kind == VIEW) return;
@@ -704,6 +721,9 @@ static void walk_lambda(Walk *w, size_t i, size_t open, size_t close) {
 
 static size_t walk_match(Walk *w, size_t i);
 
+/* Goes through a..b in the order of the source. Uses are checked at once;
+   changes are applied at the end, because the arguments of v.push_back(x)
+   are read before v changes. */
 static void walk_expression(Walk *w, size_t a, size_t b) {
     static const char *const refills[] = { "clear", "reset", "assign", "emplace", "swap", "resize", NULL };
     const TokenVec *tv = w->tv;
@@ -809,6 +829,7 @@ static void walk_expression(Walk *w, size_t a, size_t b) {
 /* Statements                                                                 */
 /* ------------------------------------------------------------------------- */
 
+/* Is a..b a type made of numeric words only? */
 static int is_copied_type(const TokenVec *tv, size_t a, size_t b) {
     static const char *const words[] = { "const", "static", "constexpr", "int", "char", "bool", "float", "double", "long", "short", "unsigned", "signed", "size_t",
         "int8_t", "int16_t", "int32_t", "int64_t", "uint8_t", "uint16_t", "uint32_t", "uint64_t", "std", "::", "volatile", NULL };
@@ -888,6 +909,8 @@ static uint8_t *begin_scope(const Walk *w, size_t *n) {
     return visible;
 }
 
+/* Ends the scope opened by begin_scope: `visible` tells which variables
+   existed before. */
 static void leave_scope(Walk *w, uint8_t *visible, size_t n) {
     size_t i;
     int *hidden = (int *)xcalloc(n + 1, sizeof(int));
@@ -964,6 +987,7 @@ static size_t walk_loop(Walk *w, const Loop *loop, size_t body, size_t last) {
     return end;
 }
 
+/* First token `what` of a..b outside of any bracket. */
 static size_t find_top_level(const TokenVec *tv, size_t a, size_t b, const char *what) {
     size_t i;
     for (i = a; i <= b; ++i) {
@@ -974,6 +998,8 @@ static size_t find_top_level(const TokenVec *tv, size_t a, size_t b, const char 
     return TOK_NONE;
 }
 
+/* The range-for has a hidden variable that borrows the container during the
+   whole loop: changing the container breaks it. */
 static size_t walk_for(Walk *w, size_t i, size_t last) {
     const TokenVec *tv = w->tv;
     size_t open = i + 1, close = tok_match(tv, open), semi, n, end;
@@ -1015,6 +1041,8 @@ static size_t walk_for(Walk *w, size_t i, size_t last) {
     return end;
 }
 
+/* Both branches start from the same state. Without else, the second one is
+   empty. */
 static size_t walk_if(Walk *w, size_t i, size_t last) {
     const TokenVec *tv = w->tv;
     size_t open = tok_is(tv, i + 1, "constexpr") ? i + 2 : i + 1, close = tok_match(tv, open), end, n;
@@ -1032,6 +1060,8 @@ static size_t walk_if(Walk *w, size_t i, size_t last) {
     return end;
 }
 
+/* Each case can be reached from the switch or from the case before it: its
+   state is the merge of both. */
 static size_t walk_switch(Walk *w, size_t i, size_t last) {
     const TokenVec *tv = w->tv;
     size_t close = tok_match(tv, i + 1), end, n, k;
@@ -1056,6 +1086,8 @@ static size_t walk_switch(Walk *w, size_t i, size_t last) {
     return end;
 }
 
+/* An exception can come from anywhere in the block: the handlers start from
+   the merge of the states before and after it. */
 static size_t walk_try(Walk *w, size_t i, size_t last) {
     const TokenVec *tv = w->tv;
     State before = state_copy(&w->now), thrown, out;
@@ -1218,6 +1250,8 @@ static size_t walk_statement(Walk *w, size_t i, size_t last) {
 /* Functions                                                                  */
 /* ------------------------------------------------------------------------- */
 
+/* The parameters live longer than the body when they are references:
+   `outer`. */
 static void declare_parameters(Walk *w, const IRNode *fn) {
     int64_t c;
     for (c = fn->first_child; c >= 0; c = w->ir->nodes[c].next_sibling) {
@@ -1236,6 +1270,7 @@ static void declare_parameters(Walk *w, const IRNode *fn) {
     }
 }
 
+/* Walks the statements a..b, body of fn or safe block inside it. */
 static void walk_function(const IR *ir, const uint8_t *safe, const IRNode *fn, size_t a, size_t b) {
     Walk w;
     size_t i;
@@ -1256,6 +1291,8 @@ static void walk_function(const IR *ir, const uint8_t *safe, const IRNode *fn, s
     free(w.vars);
 }
 
+/* Every function and block marked safe. A block already inside a safe
+   function is walked with it. */
 void check_borrows(const IR *ir, const uint8_t *safe) {
     size_t i;
     for (i = 0; i < ir->node_count; ++i) {
