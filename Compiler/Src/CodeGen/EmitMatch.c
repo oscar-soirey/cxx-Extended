@@ -85,6 +85,7 @@ static void put_arm_trivia(Emit *e, const MatchArm *arm) {
     put_trivia(e, tok_is(&e->ir->tokens, arm->pat_a - 1, "case") ? arm->pat_a - 1 : arm->pat_a);
 }
 
+/* if (...) { arm } else if (...) { arm } ... on the temporary cxxe_m<id>. */
 static void emit_statement(Emit *e, const MatchArm *arms, size_t n, const char *name, unsigned id, int simple) {
     size_t i;
     for (i = 0; i < n; ++i) {
@@ -129,6 +130,8 @@ static void emit_expression(Emit *e, const MatchArm *arms, size_t n, const char 
     if (!always_matches(&arms[n - 1])) put(e, " stde::detail::match_failed();");
 }
 
+/* The subject is evaluated once, into cxxe_m<id>. Each arm then declares the
+   name of the subject again, as a reference with the type of the pattern. */
 void emit_match(Emit *e, const IRNode *node) {
     MatchArm *arms;
     size_t n = match_arms(e->ir, node, &arms), subject = (size_t)node->first_tok + 1;
