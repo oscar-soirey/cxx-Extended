@@ -1,7 +1,15 @@
 /*
  * CodeGen/CodeGenInternal.h
  *
- * Helpers shared between code generation translation units.
+ * State and helpers shared by the code generation files.
+ *
+ * Generation copies the source text and replaces the CXXE constructs found by
+ * the previous stages. Each construct is an IR node covering a token range;
+ * its emitter writes C++ and calls emit_range() for the parts that are still
+ * source code, so constructs nest freely.
+ *
+ * Emitters keep their output on as few lines as the source: a line that moves
+ * costs a #line directive.
  */
 
 #ifndef CXXE_CODE_GEN_CODE_GEN_INTERNAL_H
@@ -10,31 +18,79 @@
 #include "Core/Common.h"
 #include "Core/StrBuf.h"
 #include "Ir/Ir.h"
+#include "Lexer/TokenNav.h"
 
-void append_token_bytes(const IR *ir, Str *out, size_t a, size_t b);
-void emit_named_call(const IR *ir, const IRNode *call, Str *out);
-int class_has_runtime_features(const IR *ir);
-void emit_registered_classes(const IR *ir, Str *out);
-int node_is_factory_runtime_call(const IRNode *n);
-int find_call_close(const IR *ir, const IRNode *call, size_t *open_out, size_t *close_out);
-void emit_factory_runtime(const IR *ir, const IRNode *call, Str *out);
-void emit_get_member_runtime(const IR *ir, const IRNode *node, Str *out);
-const IRNode *find_custom_decorator_def(const IR *ir, const char *name, const char *qualified_name);
-int function_has_custom_decorator(const IR *ir, const IRNode *fn);
-size_t function_body_open(const IR *ir, const IRNode *fn);
-size_t function_name_token(const IR *ir, const IRNode *fn);
-void emit_tokens_range(const IR *ir, Str *out, size_t a, size_t b, const char *replace_name, size_t replace_tok);
-void emit_source_range_with_properties(const IR *ir, Str *out, uint64_t begin, uint64_t end);
-int decorator_template_arg_ranges(const IR *ir, const IRNode *dec, size_t *starts, size_t *ends, size_t cap);
-size_t custom_decorator_template_param_count(const IR *ir, const IRNode *cd);
-void emit_property(const IR *ir, const IRNode *prop, Str *out);
-int property_access_is_write(const IR *ir, const IRNode *node);
-void emit_property_access(const IR *ir, const IRNode *node, Str *out);
-int node_is_property_assignment(const IR *ir, const IRNode *node, int64_t *prop_id_out, size_t *op_out, size_t *sep_out);
-void emit_property_unary(const IR *ir, const IRNode *node, Str *out);
-void emit_property_assignment(const IR *ir, const IRNode *node, Str *out);
-void emit_function_with_custom_decorators(const IR *ir, const IRNode *fn, Str *out);
-void emit_match_statement(const IR *ir, const IRNode *node, Str *out);
-void emit_native_token_range(const IR *ir, Str *out, size_t begin_tok, size_t end_tok);
+/* Identifier replaced while a decorator or accessor body is being copied. */
+typedef struct {
+    const char *name;
+    const char *text;
+} Substitution;
+
+/* Text inserted right before a token (attributes, generated members). */
+typedef struct {
+    size_t tok;
+    char *text;
+} Insertion;
+
+typedef struct Emit {
+    const IR *ir;
+    Str *out;
+    size_t *order;         /* nodes with an emitter, by first token, outermost first */
+    size_t order_n;
+    Substitution *subst;
+    size_t subst_n;
+    const char *accessor;  /* property whose accessor is being copied, or NULL */
+    int in_setter;
+    const char *func_args; /* what `func(...)` forwards in a decorator body */
+    Insertion *insert;     /* sorted by token */
+    size_t insert_n;
+    int dynamic_is_a_name; /* the file declares an enumerator called `dynamic` */
+    int needs_runtime;
+    char *registry;        /* namespace of this file's register_all(), or NULL */
+    unsigned unique;       /* counter for generated names */
+} Emit;
+
+/* ---- Emitter.c ---- */
+void put(Emit *e, const char *s);
+void putf(Emit *e, const char *fmt, ...);
+void put_c_string(Emit *e, const char *s);
+/* Source code a..b with every construct translated. The trivia in front of a
+   is not written. */
+void emit_range(Emit *e, size_t a, size_t b);
+/* Same, into a malloc'd string. */
+char *range_text(Emit *e, size_t a, size_t b);
+/* Trivia in front of token i (comments, line breaks). */
+void put_trivia(Emit *e, size_t i);
+void emit_init(Emit *e, const IR *ir, Str *out);
+void emit_free(Emit *e);
+/* Opens a lambda: `[&]` in a function, `[]` elsewhere. */
+const char *lambda_intro(const Emit *e, size_t tok);
+void add_insertion(Emit *e, size_t tok, char *text);
+
+/* ---- One emitter per construct ---- */
+void emit_named_call(Emit *e, const IRNode *call);
+void emit_match(Emit *e, const IRNode *node);
+void emit_defer(Emit *e, const IRNode *node);
+void emit_null_safe(Emit *e, const IRNode *node, int optional_result);
+void emit_coalesce(Emit *e, const IRNode *node);
+void emit_interpolated_string(Emit *e, const IRNode *node);
+void emit_property(Emit *e, const IRNode *prop);
+void emit_property_operation(Emit *e, const IRNode *node);
+void emit_decorated_function(Emit *e, const IRNode *fn);
+void emit_get_member(Emit *e, const IRNode *node);
+void emit_factory_call(Emit *e, const IRNode *node);
+
+int is_decorated_function(const IR *ir, const IRNode *n);
+int is_factory_call(const IRNode *n);
+
+/* ---- Whole-file features ---- */
+/* Name of the namespace holding register_all(), NULL when nothing needs to be
+   registered. Caller frees. */
+char *registry_namespace(const IR *ir);
+void emit_registry(Emit *e);
+void plan_lifecycle_attributes(Emit *e);
+/* Attributes of a property, written in front of each accessor. Caller frees. */
+char *property_attributes(Emit *e, const IRNode *prop);
+void plan_serializers(Emit *e);
 
 #endif /* CXXE_CODE_GEN_CODE_GEN_INTERNAL_H */
