@@ -20,6 +20,8 @@ void protocol_init(void) {
 #endif
 }
 
+/* A message is a header, `Content-Length: n`, an empty line, then n bytes of
+   JSON. */
 char *protocol_read(size_t *len_out) {
     char line[1024];
     size_t length = 0;
@@ -47,6 +49,7 @@ void protocol_send(const Str *json) {
     fflush(stdout);
 }
 
+/* Answer to the request `id`. `result` is JSON. */
 void protocol_respond(const Json *id, const char *result_json) {
     Str s;
     str_init(&s);
@@ -75,6 +78,7 @@ void protocol_respond_error(const Json *id, int code, const char *message) {
     str_free(&s);
 }
 
+/* Message without an answer. */
 void protocol_notify(const char *method, const char *params_json) {
     Str s;
     str_init(&s);
