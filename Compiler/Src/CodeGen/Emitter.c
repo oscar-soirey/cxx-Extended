@@ -19,6 +19,7 @@
 
 void put(Emit *e, const char *s) { str_put(e->out, s); }
 
+/* printf into the output. */
 void putf(Emit *e, const char *fmt, ...) {
     char buf[1024];
     va_list ap;
@@ -37,6 +38,7 @@ void putf(Emit *e, const char *fmt, ...) {
     }
 }
 
+/* A string literal containing s. */
 void put_c_string(Emit *e, const char *s) {
     str_ch(e->out, '"');
     for (; s && *s; ++s) {
@@ -56,12 +58,14 @@ void put_trivia(Emit *e, size_t i) {
     put(e, e->one_line && *t ? " " : t);
 }
 
+/* Outside of a function there is nothing to capture, and [&] is an error. */
 const char *lambda_intro(const Emit *e, size_t tok) {
     int64_t body = enclosing_body(e->ir, tok);
     if (body < 0) return "[]";
     return e->ir->nodes[body].tok_b == UINT64_MAX || tok > e->ir->nodes[body].tok_b ? "[&]" : "[]";
 }
 
+/* Keeps e->insert sorted: copy_tokens reads it in one pass. */
 void add_insertion(Emit *e, size_t tok, char *text) {
     size_t i;
     e->insert = (Insertion *)xrealloc(e->insert, (e->insert_n + 1) * sizeof(*e->insert));
@@ -90,12 +94,15 @@ static const char *cxxe_extension_end(const char *directive) {
 
 static int includes_cxxe_header(const IRNode *n) { return n->kind == N_INCLUDE && n->value && cxxe_extension_end(n->value) != NULL; }
 
+/* Copies the directive without the final `e` of the extension. */
 static void emit_include(Emit *e, const IRNode *n) {
     const char *t = tok_text(&e->ir->tokens, (size_t)n->first_tok), *end = cxxe_extension_end(t);
     str_putn(e->out, t, (size_t)(end - t - 1));
     put(e, end);
 }
 
+/* Nodes that change the output. The others only carry information for the
+   previous stages: their tokens are copied. */
 static int has_emitter(const IR *ir, const IRNode *n) {
     if ((n->flags & NF_EXTERNAL_DECL) || n->first_tok > n->last_tok || n->last_tok >= ir->tokens.n) return 0;
     switch (n->kind) {
@@ -116,6 +123,8 @@ static int has_emitter(const IR *ir, const IRNode *n) {
     }
 }
 
+/* Translates one construct. Its emitter calls emit_range for the source code
+   it contains. */
 static void emit_node(Emit *e, const IRNode *n) {
     switch (n->kind) {
     case N_INCLUDE: emit_include(e, n); break;
@@ -140,6 +149,8 @@ static void emit_node(Emit *e, const IRNode *n) {
 
 static const IR *g_sort_ir; /* qsort has no context argument */
 
+/* Order in which emit_range meets the nodes: by position, a node before
+   those it contains. */
 static int compare_nodes(const void *pa, const void *pb) {
     size_t ia = *(const size_t *)pa, ib = *(const size_t *)pb;
     const IRNode *a = &g_sort_ir->nodes[ia], *b = &g_sort_ir->nodes[ib];
@@ -151,6 +162,7 @@ static int compare_nodes(const void *pa, const void *pb) {
     return ia < ib ? -1 : ia > ib;
 }
 
+/* Sorts once the nodes to emit, so that emit_range can search them quickly. */
 void emit_init(Emit *e, const IR *ir, Str *out) {
     size_t i;
     memset(e, 0, sizeof(*e));
@@ -256,6 +268,9 @@ static void emit_ordered(Emit *e, size_t k) {
     e->floor = floor;
 }
 
+/* Copies a..b. When it meets the first token of a node, it emits the node
+   instead and continues after it; the nodes inside are found by the emitter
+   of the node, which calls emit_range again. */
 void emit_range(Emit *e, size_t a, size_t b) {
     size_t cursor = a, k;
     if (a > b || b >= e->ir->tokens.n) return;
@@ -273,6 +288,7 @@ void emit_range(Emit *e, size_t a, size_t b) {
     if (cursor <= b) copy_tokens(e, cursor, b);
 }
 
+/* Redirects the output to a new string for the time of emit_range. */
 char *range_text(Emit *e, size_t a, size_t b) {
     Str tmp, *saved = e->out;
     str_init(&tmp);
@@ -296,6 +312,7 @@ typedef struct {
     long bias;                      /* expected out_lines - src_lines */
 } LineSync;
 
+/* #line <line> "<source path>" */
 static void put_line_directive(const LineSync *ls, Str *out, size_t line) {
     const char *p;
     char num[32];
@@ -313,6 +330,8 @@ static void count_lines(LineSync *ls, const Str *out) {
     while (ls->out_scanned < out->len) if (out->data[ls->out_scanned++] == '\n') ls->out_lines++;
 }
 
+/* Compares the number of lines written and read since the start; writes a
+   #line directive when their difference has changed. */
 static void line_sync(LineSync *ls, Str *out, size_t src_pos) {
     if (!ls->ir->path) return;
     while (ls->src_scanned < src_pos && ls->src_scanned < ls->ir->source_size)
@@ -384,6 +403,8 @@ static void insert_prelude(const Emit *e, Str *out, size_t at, uint32_t line) {
     *out = full;
 }
 
+/* The whole file. The runtime #include is added at the end, when it is known
+   to be necessary. */
 void emit_cpp_to_str(const IR *ir, Str *result) {
     Emit e;
     LineSync ls;
