@@ -34,6 +34,7 @@ void check_jumps(const IR *ir, size_t a, size_t b, const char *place) {
     }
 }
 
+/* auto cxxe_defer1 = stde::detail::on_scope_exit([&]() { ... }); */
 void emit_defer(Emit *e, const IRNode *node) {
     size_t a = (size_t)node->tok_a, b = (size_t)node->tok_b;
     int block = tok_is(&e->ir->tokens, a, "{");
@@ -65,6 +66,7 @@ static void emit_after_null_check(Emit *e, size_t a, size_t b) {
     emit_range(e, a, b);
 }
 
+/* The next `?->` of the chain, outside of any bracket, or TOK_NONE. */
 static size_t next_link(const TokenVec *tv, size_t i, size_t end) {
     for (; i <= end; ++i) {
         if (tok_is(tv, i, "?->")) return i;
@@ -73,6 +75,8 @@ static size_t next_link(const TokenVec *tv, size_t i, size_t end) {
     return TOK_NONE;
 }
 
+/* a?->b?->c -> null_safe(a, [&](auto&& cxxe_p) { return null_safe(cxxe_p->b,
+   [&](auto&& cxxe_p) { return cxxe_p->c; }); }) */
 static void emit_link(Emit *e, size_t start, size_t link, size_t chain_end, size_t end, const char *helper) {
     const TokenVec *tv = &e->ir->tokens;
     size_t next = next_link(tv, link + 1, chain_end);
@@ -85,6 +89,9 @@ static void emit_link(Emit *e, size_t start, size_t link, size_t chain_end, size
     put(e, "; })");
 }
 
+/* The helper depends on what is done with the value: null_safe_do ignores
+   it, null_safe gives a default one, null_safe_optional tells `??` that a
+   link was null. */
 void emit_null_safe(Emit *e, const IRNode *node, int optional_result) {
     const TokenVec *tv = &e->ir->tokens;
     size_t a = (size_t)node->first_tok, b = (size_t)node->last_tok, chain_end = b;
@@ -98,6 +105,8 @@ void emit_null_safe(Emit *e, const IRNode *node, int optional_result) {
 /* a ?? b                                                                     */
 /* ------------------------------------------------------------------------- */
 
+/* coalesce(a, [&]() { return b; }): b is a lambda, only called when it is
+   needed. */
 void emit_coalesce(Emit *e, const IRNode *node) {
     const TokenVec *tv = &e->ir->tokens;
     size_t op = (size_t)node->tok_a, a = (size_t)node->first_tok, i;
@@ -132,6 +141,9 @@ static void put_piece(Emit *e, const char *s, size_t n) {
     str_ch(e->out, '"');
 }
 
+/* The lexer has cut the string at its braces: `$"a {`, tokens of the
+   expression, `:.2f} b {`, tokens, `} c"`. Each piece becomes an argument of
+   stde::interpolate. */
 void emit_interpolated_string(Emit *e, const IRNode *node) {
     const TokenVec *tv = &e->ir->tokens;
     size_t i = (size_t)node->first_tok, last = (size_t)node->last_tok, start, j;
