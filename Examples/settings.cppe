@@ -1,0 +1,45 @@
+// A settings file: @serializable, <json> and <file>.
+
+#include <filesystem>
+#include <file>
+#include <iostream>
+#include <json>
+#include <string>
+#include <vector>
+
+enum class Theme { Light, Dark };
+
+@serializable struct Window {
+    int width = 1280;
+    int height = 720;
+};
+
+@serializable struct Settings {
+    Theme theme = Theme::Light;
+    double volume = 0.8;
+    Window window;
+    std::vector<std::string> recent;
+};
+
+Settings load(const std::filesystem::path& path) {
+    const std::string text = stde::try_read_text(path) ?? "{}"; // first run: defaults
+    return stde::from_json<Settings>(stde::Json::parse(text));
+}
+
+void save(const Settings& settings, const std::filesystem::path& path) {
+    stde::write_text(path, stde::to_json(settings).dump(indent=2));
+}
+
+int main() {
+    const auto path = std::filesystem::temp_directory_path() / "cxxe-settings.json";
+    defer std::filesystem::remove(path);
+
+    Settings settings = load(path);
+    settings.theme = Theme::Dark;
+    settings.window.width = 1920;
+    settings.recent.push_back("level1.map");
+    save(settings, path);
+
+    std::cout << stde::read_text(path) << "\n";
+    std::cout << load(path).window.width << "\n";
+}

@@ -1,0 +1,38 @@
+// Objects created and edited by name: what a level editor or a console needs.
+
+#include <iostream>
+#include <memory>
+#include <string>
+
+enum class Team { Red, Blue };
+
+@register class Entity {
+public:
+    @exposed std::string name = "entity";
+    @exposed int health = 100;
+    @exposed void heal(int amount) { health += amount; }
+    virtual ~Entity() = default;
+};
+
+@register class Turret : public Entity {
+public:
+    @exposed double range = 12.5;
+};
+
+int main() {
+    for (const auto& type : stde::class_names()) {
+        std::cout << type << ":";
+        for (const auto& member : stde::member_names(type)) std::cout << " " << member;
+        std::cout << "\n";
+    }
+
+    std::string type = "Turret"; // could come from a file
+    std::unique_ptr<Entity> entity = stde::factory_unique<Entity>(type);
+    entity->get_member("range") = 30;     // converted to double
+    entity->get_member("health") = 40;    // inherited member
+    entity->get_member("heal")(5);        // method
+    std::cout << $"{entity->health} {entity->get_member("range").as<double>()}\n";
+
+    for (Team team : stde::enum_values<Team>()) std::cout << stde::enum_to_string(team) << " ";
+    std::cout << stde::enum_count<Team>() << "\n";
+}

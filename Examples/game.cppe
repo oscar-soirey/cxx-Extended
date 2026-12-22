@@ -1,0 +1,53 @@
+// Properties, events, null-safe access and defer in a tiny fight.
+
+#include <algorithm>
+#include <event>
+#include <iostream>
+#include <string>
+
+class Weapon {
+public:
+    std::string name;
+    int damage;
+};
+
+class Fighter {
+public:
+    std::string name;
+    Weapon* weapon = nullptr;
+    stde::Event<int> on_health; // called with the new health
+
+    int health = 100;
+    property health {
+        get { return health; }
+        set {
+            health = std::clamp(value, 0, 100);
+            on_health(health);
+        }
+    }
+    property bool alive { get { return health > 0; } } // computed: no variable
+
+    explicit Fighter(std::string name, Weapon* weapon = nullptr) : name(std::move(name)), weapon(weapon) {}
+
+    void attack(Fighter& target) {
+        const int damage = weapon?->damage ?? 5; // bare hands: 5
+        std::cout << $"{name} hits {target.name} for {damage}\n";
+        target.health -= damage;                 // goes through the setter
+    }
+};
+
+int main() {
+    Weapon sword{damage=60, name="sword"};
+    Fighter ann("Ann", weapon=&sword), bob("Bob");
+
+    auto watching = bob.on_health.subscribe([&](int health) { std::cout << $"  Bob: {health:>3}/100\n"; });
+
+    for (int round = 1; ann.alive && bob.alive; ++round) {
+        std::cout << $"-- round {round}\n";
+        defer std::cout << "\n";
+        ann.attack(bob);
+        if (!bob.alive) break;
+        bob.attack(ann);
+    }
+    std::cout << (bob.alive ? "Bob" : "Ann") << " wins\n";
+}

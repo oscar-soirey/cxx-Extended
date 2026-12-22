@@ -1,0 +1,22 @@
+// The shortest tour. Run it with: cxxe run Examples/hello.cppe
+
+#include <iostream>
+#include <string>
+
+std::string greet(const std::string& name, const std::string& greeting = "Hello", int marks = 1) {
+    return $"{greeting}, {name}{std::string(marks, '!')}";
+}
+
+int main() {
+    defer std::cout << "Bye.\n"; // printed last
+
+    std::cout << greet("world") << "\n";
+    std::cout << greet(marks=3, name="C++Extended") << "\n"; // named arguments
+
+    dynamic answer = 42;
+    std::cout << match answer {
+        int if (answer == 42) => "The answer";
+        int => "Some number";
+        default => "Something else";
+    } << "\n";
+}

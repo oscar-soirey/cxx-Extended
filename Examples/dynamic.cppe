@@ -1,104 +1,27 @@
+// Values of any type, and match to handle them.
+
 #include <iostream>
+#include <string>
 #include <vector>
 
-/*
-
-dynamic value = 42;
-
-if (value.is<int>()) {
-    int x = value.as<int>();
-    printf("int = %d\n", x);
-}
-
-dynamic value = 42;
-
-printf("%d\n", value.as<int>());   // OK
-printf("%f\n", value.as<float>()); // erreur d'exécution
-
-dynamic value = 42;
-
-printf("%d\n", value.as<int>());
-
-value = 3.14f;
-
-printf("%f\n", value.as<float>());
-
-value = std::string("hello");
-
-printf("%s\n", value.as<std::string>().c_str());
-
-
-
-std::vector<dynamic> values;
-
-values.push_back(42);
-values.push_back(3.14f);
-values.push_back(std::string("hello"));
-values.push_back(true);
-
-
-for (auto& value : values) {
-    if (value.is<int>()) {
-        printf("int: %d\n", value.as<int>());
-    }
-
-    if (value.is<float>()) {
-        printf("float: %f\n", value.as<float>());
-    }
-
-    if (value.is<std::string>()) {
-        printf("string: %s\n", value.as<std::string>().c_str());
-    }
-
-    if (value.is<bool>()) {
-        printf("bool: %d\n", value.as<bool>());
+void show(dynamic value) {
+    match value {
+        int: std::cout << "int     " << value + 1 << " (plus one)\n"; // value is an int here
+        double: std::cout << "double  " << value / 2 << " (halved)\n";
+        const char*, std::string: std::cout << "text    " << value << "\n";
+        std::vector<int>: std::cout << "vector  of " << value.size() << " elements\n";
+        default: std::cout << "other   " << value << "\n";
     }
 }
 
-*/
+int main() {
+    std::vector<dynamic> values = {41, 3.5, "hello", std::vector<int>{1, 2, 3}, true};
+    for (const auto& value : values) show(value);
 
-
-void Show(dynamic value)
-{
-    match value
-    {
-        int:
-            std::cout << "Entier : " << value << std::endl;
-
-        float:
-            std::cout << "Float : " << value << std::endl;
-
-        const char*:
-            std::cout << "String : " << value << std::endl;
-
-        default:
-            std::cout << "Type inconnu" << std::endl;
-    }
-}
-
-
-int main(int argc, char** argv)
-{
-	dynamic value = 42;
-	value.is<int>();
-	value.as<int>();
-
-	std::vector<dynamic> dv = {42, 3.14f, "hello"};
-
-	for (const auto& v : dv) {
-		if (v.is<int>())
-			std::cout << v.as<int>() << std::endl;
-		else if (v.is<float>())
-			std::cout << v.as<float>() << std::endl;
-		else if (v.is<const char*>())
-			std::cout << v.as<const char*>() << std::endl;
-	}
-
-
-	for(const auto& v: dv) 
-	{
-		Show(v);
-	}
-	
-	return 0;
+    dynamic x = 40;
+    x = x + 2;                                       // arithmetic on the held values
+    if (x.is<int>()) std::cout << x.as<int>() << "\n"; // exact type
+    std::cout << x.to<double>() / 4 << "\n";         // converted
+    x = "now a string";                              // another type
+    std::cout << x << "\n";
 }

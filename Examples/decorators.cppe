@@ -1,0 +1,49 @@
+// Decorators: code shared around functions.
+
+#include <iostream>
+#include <map>
+#include <stdexcept>
+#include <stopwatch>
+#include <string>
+
+// func(...) forwards the arguments. A void decorator keeps the result of the
+// function it wraps.
+void @timed(const char* label) -> func(...) {
+    stde::Stopwatch watch;
+    defer std::cout << $"[{label}] {watch.milliseconds():.1f} ms\n";
+    func(...);
+}
+
+// Generic: auto returns whatever the function returns.
+template <class Error>
+auto @retry(int attempts) -> func(...) {
+    for (int i = 1; i < attempts; ++i) {
+        try { return func(...); }
+        catch (const Error& e) { std::cout << $"attempt {i} failed: {e.what()}\n"; }
+    }
+    return func(...);
+}
+
+// For functions taking one int: the argument is named, so it can be used.
+long long @memoized() -> func(int n) {
+    static std::map<int, long long> known;
+    if (auto it = known.find(n); it != known.end()) return it->second;
+    return known[n] = func(n);
+}
+
+@memoized
+long long fibonacci(int n) { return n < 2 ? n : fibonacci(n - 1) + fibonacci(n - 2); }
+
+int failures = 2;
+
+@timed("download")
+@retry<std::runtime_error>(5)
+std::string download(const std::string& url) {
+    if (failures-- > 0) throw std::runtime_error("timeout");
+    return "content of " + url;
+}
+
+int main() {
+    std::cout << fibonacci(80) << "\n";
+    std::cout << download("example.org") << "\n";
+}
