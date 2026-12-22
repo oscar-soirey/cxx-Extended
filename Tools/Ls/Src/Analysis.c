@@ -62,6 +62,8 @@ static int include_line_for(const LsUnit *u, const char *path, size_t *start, si
     return 0;
 }
 
+/* Hook given to the compiler: turns its messages into diagnostics of the
+   document. */
 static void collect_diagnostic(void *vctx, int severity, const char *path, unsigned line, unsigned column, const char *message) {
     HookCtx *ctx = (HookCtx *)vctx;
     LsUnit *u = ctx->unit;
@@ -147,6 +149,9 @@ static void index_includes(LsServer *s, LsUnit *u) {
     }
 }
 
+/* Runs the compiler on the text of the editor, after each change. An error
+   stops it: what was parsed before remains usable for completion and
+   navigation. */
 void analyze_document(LsServer *s, LsDocument *d) {
     LsUnit *u = &d->unit;
     HookCtx ctx;
@@ -200,6 +205,7 @@ static void make_dirs(const char *path) {
     free(p);
 }
 
+/* Creates the directories of the path when needed. */
 static int write_file(const char *path, const char *data, size_t n) {
     FILE *f;
     char *dir = path_parent(path);
@@ -323,6 +329,8 @@ static unsigned long hash_path(const char *s) {
     return h;
 }
 
+/* Writes the generated C++ in a temporary directory and compiles it with
+   -fsyntax-only. The errors name the .cppe file, thanks to #line. */
 void cpp_check_document(LsServer *s, LsDocument *d) {
     char dir[1024], main_path[1200], rt_dir[1100];
     Str cmd, output;
@@ -428,6 +436,8 @@ static void put_diags(Str *p, const LsUnit *u, const LsDiagList *l, int *first) 
     }
 }
 
+/* Sends the errors of cxxe and those of the C++ compiler together: a client
+   replaces the whole list each time. */
 void publish_diagnostics(LsServer *s, LsDocument *d) {
     Str p;
     int first = 1;
