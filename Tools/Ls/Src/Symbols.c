@@ -75,6 +75,8 @@ static void copy_trim(char *dst, size_t cap, const char *src) {
     dst[n] = 0;
 }
 
+/* Token of the name in the declaration of a node, for navigation and
+   renaming. */
 size_t decl_name_token(const IR *ir, int64_t node) {
     const IRNode *n = &ir->nodes[node];
     size_t i, a = (size_t)n->first_tok, b = (size_t)n->last_tok;
@@ -322,6 +324,7 @@ static void symbol_type(LsServer *s, const LsSymbol *sym, char *out, size_t cap)
 
 static int resolve_depth = 0;
 
+/* Class of the object before the `.` or `->` at the cursor. */
 int receiver_class(LsServer *s, LsUnit *u, size_t sep, LsUnit **out_unit, int64_t *out_cls) {
     const IR *ir = &u->ir;
     char type[512], bare[256];
@@ -431,6 +434,8 @@ static void base_names(const LsUnit *u, int64_t cls, char names[][128], size_t *
     }
 }
 
+/* Members of a class, then those of its bases. `depth` stops on invalid
+   cyclic code. */
 static void members_rec(LsServer *s, LsUnit *u, int64_t cls, void (*cb)(void *, LsUnit *, int64_t), void *ctx, int depth) {
     int64_t c;
     char bases[8][128];
@@ -514,6 +519,7 @@ static void local_search_cb(void *ctx, size_t tok) {
     if (!strcmp(TK(ls->ir, tok), ls->name)) ls->best = tok;
 }
 
+/* a::b: member of a class, namespace or enum. */
 static int resolve_scope_member(LsServer *s, LsUnit *u, const char *qual, const char *name, LsSymbol *out) {
     const IR *ir = &u->ir;
     size_t i;
@@ -538,6 +544,8 @@ static int resolve_scope_member(LsServer *s, LsUnit *u, const char *qual, const 
     return 0;
 }
 
+/* Declaration designated by a token, in the order of C++: member, local
+   variable, member of the current class, then global names of the project. */
 int sym_resolve(LsServer *s, LsUnit *u, size_t tok, LsSymbol *out) {
     const IR *ir = &u->ir;
     const char *name, *prev;
@@ -653,6 +661,7 @@ int sym_resolve(LsServer *s, LsUnit *u, size_t tok, LsSymbol *out) {
     return 0;
 }
 
+/* File and position of a declaration. */
 int sym_locate(LsServer *s, LsSymbol *sym) {
     LsUnit **units;
     size_t n, i, j;
@@ -768,6 +777,8 @@ static int64_t owner_of(const IR *ir, int64_t node) {
     return -1;
 }
 
+/* Every token that designates the same declaration. Those that only have the
+   same name are eliminated by resolving each one. */
 size_t sym_occurrences(LsServer *s, const LsSymbol *sym_in, LsOcc **out) {
     LsSymbol sym = *sym_in;
     OccList l;
@@ -888,6 +899,7 @@ static void collapse(Str *out, const char *p, size_t n) {
     }
 }
 
+/* Declaration as shown to the user: signature, without the body. */
 char *decl_text(const LsUnit *u, int64_t node) {
     const IR *ir = &u->ir;
     const IRNode *n = &ir->nodes[node];
