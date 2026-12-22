@@ -40,6 +40,8 @@ jobs:
           cmake --install build --config Release --prefix dist
       - name: Test
         run: python Tests/run_tests.py --cxxe dist/cxxe${{ runner.os == 'Windows' && '.exe' || '' }} --cxx ${{ matrix.cxx }} --std ${{ matrix.std }}
+      - name: Migration of a C++ project
+        run: python Tests/run_migration.py --cxxe dist/cxxe${{ runner.os == 'Windows' && '.exe' || '' }} ${{ matrix.cxx == 'cl' && '--cmake-only' || '' }}
       - name: CMake integration
         run: |
           cmake -S Tests/cmake -B build-cmake -DCMAKE_BUILD_TYPE=Release
