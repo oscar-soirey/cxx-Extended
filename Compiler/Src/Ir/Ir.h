@@ -214,6 +214,8 @@ typedef struct {
     size_t node_cap;
     char *path; /* source path for diagnostics (not serialized) */
     IRIndex *index;
+    char **included; /* files the translation depends on, directly or not */
+    size_t included_n;
 } IR;
 
 void ir_init(IR *ir);
