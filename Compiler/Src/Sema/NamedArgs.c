@@ -101,6 +101,8 @@ static int is_parameter_of(const IRNode *owner, const IRNode *n) {
     return n->kind == N_PARAM_DECL;
 }
 
+/* All the parameters in order. *variadic: there is a parameter pack or
+   `...`. */
 static size_t collect_params(const IR *ir, const IRNode *fn, int64_t **out, int *variadic) {
     size_t n = 0;
     int64_t c, *v = NULL;
@@ -134,6 +136,7 @@ size_t function_param_count(const IR *ir, const IRNode *fn) {
     return count_children(ir, fn, N_PARAM_DECL);
 }
 
+/* The index-th parameter, or -1. */
 static int64_t param_at(const IR *ir, const IRNode *fn, size_t index) {
     int64_t c;
     for (c = fn->first_child; c >= 0; c = ir->nodes[c].next_sibling)
@@ -141,6 +144,7 @@ static int64_t param_at(const IR *ir, const IRNode *fn, size_t index) {
     return -1;
 }
 
+/* Default value written on this very declaration. */
 static char *own_default(const IR *ir, int64_t param) {
     const IRNode *p = param >= 0 ? &ir->nodes[param] : NULL;
     Str o;
@@ -168,6 +172,7 @@ char *param_default_text(const IR *ir, const IRNode *fn, size_t index) {
     return NULL;
 }
 
+/* Records why a candidate does not fit: the reason is shown if none does. */
 static void explain(Str *why, const char *fmt, ...) {
     char buf[512];
     va_list ap;
@@ -179,6 +184,8 @@ static void explain(Str *why, const char *fmt, ...) {
     str_put(why, buf);
 }
 
+/* Binds each argument to a parameter of fn. Succeeds when every parameter is
+   given or has a default value. */
 static int try_candidate(const IR *ir, const IRNode *call, const IRNode *fn, NamedCallPlan *plan, Str *why) {
     int64_t *params = NULL, c;
     int variadic = 0, used = 0;
@@ -240,6 +247,8 @@ static int is_plain_assignment(const IR *ir, const IRNode *call, int64_t cls) {
     return 1;
 }
 
+/* Looks for a declaration that fits among the overloads. See Resolve.h for
+   the result. */
 int plan_named_call(const IR *ir, const IRNode *call, NamedCallPlan *plan, Str *why) {
     size_t i, candidates = 0;
     int64_t cls = constructed_class(ir, call);
@@ -275,6 +284,7 @@ void named_call_plan_free(NamedCallPlan *plan) {
     plan->fn = -1;
 }
 
+/* Errors are reported here, before anything is written. */
 void resolve_named_args(IR *ir) {
     size_t i, k;
     Str why;
