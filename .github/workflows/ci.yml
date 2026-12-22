@@ -1,0 +1,104 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # The compiler and the whole test suite on each platform.
+  test:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Linux g++, os: ubuntu-latest, cxx: g++, std: c++20 }
+          - { name: Linux g++ C++17, os: ubuntu-latest, cxx: g++, std: c++17 }
+          - { name: Linux clang++, os: ubuntu-latest, cxx: clang++, std: c++20 }
+          - { name: macOS clang++, os: macos-latest, cxx: clang++, std: c++20 }
+          - { name: Windows MSVC, os: windows-latest, cxx: cl, std: c++20 }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.x" }
+      - if: matrix.cxx == 'cl'
+        uses: ilammy/msvc-dev-cmd@v1
+      - name: Build cxxe
+        run: |
+          cmake -S Compiler -B build -DCMAKE_BUILD_TYPE=Release -DCXXE_WARNINGS_AS_ERRORS=ON
+          cmake --build build --config Release --parallel
+          cmake --install build --config Release --prefix dist
+      - name: Test
+        run: python Tests/run_tests.py --cxxe dist/cxxe${{ runner.os == 'Windows' && '.exe' || '' }} --cxx ${{ matrix.cxx }} --std ${{ matrix.std }}
+      - name: CMake integration
+        run: |
+          cmake -S Tests/cmake -B build-cmake -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-cmake --config Release --parallel
+          ctest --test-dir build-cmake -C Release --output-on-failure
+
+  # Build.bat, `cxxe run` and the language server with MinGW.
+  mingw:
+    name: Windows MinGW
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.x" }
+      - name: Build cxxe
+        shell: cmd
+        run: call Compiler\Build.bat dist\cxxe.exe
+      - name: Test
+        run: python Tests/run_tests.py --cxxe dist/cxxe.exe --cxx g++
+      - name: Run an example
+        run: dist/cxxe.exe run Examples/hello.cppe
+      - name: Language server
+        shell: cmd
+        run: |
+          call Tools\Ls\Build.bat
+          if errorlevel 1 exit /b 1
+          python Tests/language-server/run_lsp_tests.py Tools/Ls/cxxe-language-server.exe
+
+  # Memory errors and undefined behaviour, in the compiler and in the programs.
+  sanitizers:
+    name: Sanitizers
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build cxxe
+        run: |
+          cmake -S Compiler -B build -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-sanitize-recover=all"
+          cmake --build build --parallel
+      - name: Test
+        run: python3 Tests/run_tests.py --cxxe build/cxxe --sanitize
+
+  language-server:
+    name: Language server
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 Tests/language-server/run_lsp_tests.py
+
+  # Files that must stay consistent with one another.
+  consistency:
+    name: Consistency
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Embedded runtime is up to date
+        run: python3 Compiler/Tools/embed_runtime.py --check
+      - name: Documentation examples compile
+        run: |
+          cmake -S Compiler -B build && cmake --build build --parallel
+          python3 Tests/check_docs.py --cxxe build/cxxe
+      - name: Plain C++ comes out unchanged
+        run: python3 Tests/check_superset.py --cxxe build/cxxe /usr/include/c++

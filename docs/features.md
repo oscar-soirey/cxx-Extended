@@ -1,1 +1,495 @@
-# Release:\-permettre de rediriger tous les outputs nativement (std::cout, printf, std::print, et autres) (donc faire une classe IOutput)\-extensions VSCode, Visual Studio, CLion, etc... (avec language server commun)# Concepts:\-json/xml et autres formats de données -> controles natifs\-serialisation automatique avec @serializable\-null safety: transformer : if(player) player->update(); en player?->update();\-defer (defer { call\_functions(); })# Déja implémentés:\-Toutes les features du C++\-Parametres nommés, eg. (int add(int a, int b);   add(b=5, a=4);)\-Décorateurs natifs (@register, @exposed, et autres), utilisation: @register class A { public: @exposed int health; };A\* myclass = stde::factory\_new("A");   //le compilateur remplace stde::factory\_new("A") par new A()ouA\* myclass = new stde::factory\_find("A")();   //le compilateur cxxe remplace stde::factory\_find("A") par Amyclass.get\_member("health") = 4;	//le compilateur remplace directement myclass->get\_member("health") par myclass->healthIl faut donc pour un member exposed qu'il soit public obligatoirementToutes les utilisation se font au runtime bien sur, on peut donc ecrirestde::factory\_new(unkonwn\_string)\-Déclarations de décorateurs customs avec void @my\_decorator(/\*on peut également mettre des parametres au decorateur\*/) -> func(int a) { avant(); func(a); apres (); }, avec templates aux decorateursexemple-stress:*namespace dec {*&#x09;*template<typename T>*&#x09;*void @my\_decorator(T a) -> func(...) {*&#x09;	*std::cout << "before" << a << std::endl;*&#x09;	*func(...);*&#x09;*}**}**@dec::my\_decorator<int>(10) void Show(const char\* a)**{*&#x09;*std::cout << a << std::endl;**}*\-enums introspectables (convertion enum -> string et string -> enum, et autre)exemple-stress:&#x09;@register enum class Color {&#x09;	Red,&#x09;	Green = 4,&#x09;	Blue&#x09;};&#x09;*std::cout << stde::enum\_to\_string(Color::Green) << std::endl;*&#x09;*Color c = stde::string\_to\_enum<Color>("Green");*&#x09;*std::cout << stde::enum\_has\_value(c) << std::endl;*&#x09;*std::cout << stde::enum\_has\_name<Color>("Green") << std::endl;*&#x09;*std::vector*[*std::string*](std::string) *names = stde::enum\_names<Color>();*&#x09;*auto info = stde::get\_enum\_info<Color>();*\-getter/setter natif dans classes et structures et union:exemple-stress:&#x09;*class A {*&#x09;*public:*&#x09;	*int health=10;*&#x09;	*property health {  //property et variables sont confondues et doivent utiliser le meme nom exactement*&#x09;		*get {*&#x09;			*std::cout << "health get\\n";*&#x09;			*return health;*&#x09;		*}*&#x09;		*set {*&#x09;			*std::cout << "health set to: " << health << std::endl;*&#x09;			*health = value;*&#x09;		*}*&#x09;	*}*&#x09;*};*\-Toolchain CMake*(voir documentation)*\-type dynamic ou seul le runtime connait le type (comme en python quoi), ce qui permet de stocker différents types dans un seul container par exempleexemple:*dynamic value = 42;**if (value.is<int>())**{*&#x20;   *int x = value.as<int>();**}*\-pattern matchingexemple:*(match value { int: printf("%d\\n", value); //ici value est déja cast en tant que int*# Bibliotheque standard C++E:\#include <ioutput>utilité : permettre de rediriger les sorties std::cout, printf, et autresutilisation : (voir documentation)\#include <dynamic\_list>utilité : stocker dans une liste des objets de type différentsutilisation : (voir documentation)
+# Language reference
+
+Everything C++Extended adds to C++. All C++ code remains valid: a `.cppe` file
+that uses none of these features is translated to the same file, byte for byte.
+
+The examples leave out the standard `#include` lines they need (`<iostream>`,
+`<string>`…). They are compiled and run by the test suite.
+
+## Named arguments
+
+Arguments can be passed by name, in any order, after the positional ones.
+Parameters that are left out take their default value.
+
+```cpp
+int volume(int width, int height = 2, int depth = 1) { return width * height * depth; }
+
+struct Window {
+    Window(int width, int height = 600, std::string title = "untitled")
+        : width(width), height(height), title(title) {}
+    int width, height;
+    std::string title;
+};
+
+struct Style { int size = 12; bool bold = false; int color = 0; };
+
+int main() {
+    std::cout << volume(depth=4, width=3) << "\n";  // prints 24
+    Window w(800, title="Editor");                  // constructors
+    Style s{color=7, bold=true};                    // fields of an aggregate
+    std::cout << w.title << w.height << s.size << "\n"; // prints Editor60012
+}
+```
+
+They work for functions, methods, constructors (including member initialiser
+lists), templates, overloads, aggregates, and lambdas stored in an `auto`
+variable. cxxe must see a declaration of the function, in the file or in a
+header it includes; otherwise it prints a warning and leaves the call as it is.
+
+An unknown, repeated or missing argument is an error.
+
+> **Note** — In C++, `f(x = 1)` assigns `x`. It keeps that meaning unless `f`
+> has a parameter called `x`. To assign in that case, write `f((x = 1))`.
+
+## Properties
+
+A property runs code when a member is read or written.
+
+```cpp
+class Character {
+public:
+    int health = 100;
+    property health {
+        get { return health; }
+        set { health = std::clamp(value, 0, 100); }
+    }
+    property bool alive { get { return health > 0; } } // computed
+};
+
+int main() {
+    Character c;
+    c.health = 150;
+    std::cout << c.health << "\n";   // prints 100
+    c.health -= 200;
+    std::cout << c.alive << "\n";    // prints 0
+}
+```
+
+- `property name { … }` wraps the member variable with exactly the same name.
+- `property Type name { … }` has no variable: its value is computed.
+- `get` returns the value; `set` receives the new one in `value`. One of the two
+  can be omitted. Without `get`, reading gives the variable; without `set`,
+  writing is an error.
+- Every operator works: `=`, `+=`, `++`… as well as chained assignments, on
+  objects reached through pointers, containers, calls and templates.
+- Inside the class, the bare name `health` is the variable itself, and
+  `this->health` goes through the property.
+- They are inherited, and work in classes, structs and unions. Arrays and static
+  variables cannot be wrapped.
+
+The generated accessors are ordinary methods, `get_health()` and
+`set_health(value)`: plain C++ files can call them.
+
+## defer
+
+`defer` runs code at the end of the scope, however it is left: end of block,
+`return`, `break`, exception. Several `defer` run in reverse order.
+
+```cpp
+void work() {
+    std::puts("open");
+    defer std::puts("close");           // one statement
+    defer { std::puts("save"); }        // or a block
+    std::puts("use");
+}
+
+int main() {
+    work();
+    // prints open
+    // prints use
+    // prints save
+    // prints close
+}
+```
+
+A `defer` block cannot contain a `return`, or a `break` or `goto` that leaves
+it. An exception thrown while it runs because of another one ends the program,
+as in a destructor.
+
+## Interpolated strings
+
+`$"…"` builds a `std::string`. Braces contain any expression, optionally
+followed by a format.
+
+```cpp
+int main() {
+    std::string name = "Ann";
+    int score = 42;
+    double ratio = 0.1234;
+    std::cout << $"{name}: {score + 1} points\n";      // prints Ann: 43 points
+    std::cout << $"{ratio:.2f} {ratio:.1%} {score:05} {255:x}\n"; // prints 0.12 12.3% 00042 ff
+    std::cout << $"[{name:>6}] [{name:*^7}] {{braces}}\n";         // prints [   Ann] [**Ann**] {braces}
+}
+```
+
+Any type that `std::ostream` can print is accepted. The format is that of
+`std::format`: fill and alignment (`<`, `^`, `>`), sign, `#`, `0`, width,
+precision and type. A conditional needs parentheses because of its colon:
+`{(a > 0 ? "yes" : "no")}`.
+
+## dynamic
+
+A `dynamic` holds a value of any copyable type, known at run time.
+
+```cpp
+int main() {
+    dynamic value = 42;
+    std::cout << value + 1 << "\n";                 // prints 43
+    value = std::string("hello");                   // another type
+    std::cout << value.is<std::string>() << "\n";   // prints 1
+    std::cout << value.as<std::string>().size() << "\n"; // prints 5
+
+    std::vector<dynamic> list = {1, 2.5, "three", true};
+    for (const auto& item : list) std::cout << item << " "; // prints 1 2.5 three true
+}
+```
+
+| Member | |
+|---|---|
+| `is<T>()` | is it exactly a `T`? |
+| `as<T>()` | the `T` itself; throws `std::bad_any_cast` when it is another type |
+| `get_if<T>()` | pointer to the `T`, or `nullptr` |
+| `to<T>()` | converted: numbers to one another, anything printable to `std::string` |
+| `is_number()`, `is_string()`, `has_value()` | |
+| `to_string()` | text of the value |
+
+Arithmetic (`+ - * /`), comparisons and `<<` work on the held values and throw
+`std::runtime_error` when they make no sense (`dynamic(1) + "a"`). A string
+literal is held as a `const char*`.
+
+## match
+
+`match` chooses according to the type or the value of an expression. The first
+case that fits is taken, and only that one: there is no fall-through.
+
+```cpp
+std::string describe(dynamic value) {
+    match value {
+        case 0: return "zero";
+        case 1, 2, 3: return "a few";
+        case 4 ... 99: return "many";
+        int if (value < 0): return "negative";
+        int: return "integer " + std::to_string(value);  // value is an int here
+        float, double: return $"half is {value / 2}";
+        std::string: return "text of " + std::to_string(value.size());
+        default: return "?";
+    }
+}
+
+int main() {
+    std::cout << describe(2) << "\n";                 // prints a few
+    std::cout << describe(50) << "\n";                // prints many
+    std::cout << describe(-5) << "\n";                // prints negative
+    std::cout << describe(100) << "\n";               // prints integer 100
+    std::cout << describe(2.5) << "\n";               // prints half is 1.25
+    std::cout << describe(std::string("abc")) << "\n"; // prints text of 3
+}
+```
+
+| Pattern | Matches |
+|---|---|
+| `int`, `std::string`, `Circle` | that type; the matched variable has it inside the case |
+| `float, double` | one of these types; the case is compiled for each |
+| `case 1`, `case Color::Red`, `"text"` | an equal value (`case` is optional before a literal) |
+| `case 1, 2` | one of the values |
+| `case 4 ... 9` | a value of the range, both ends included |
+| `pattern if (condition)` | the pattern, when the condition holds too |
+| `default` or `_` | anything; must be last |
+
+Types can be tested on a `dynamic`, a `std::any`, a `std::variant`, and on
+references or pointers to polymorphic classes:
+
+```cpp
+struct Shape { virtual ~Shape() = default; };
+struct Circle : Shape { double radius = 1; };
+struct Square : Shape { double side = 2; };
+
+double area(const Shape& shape) {
+    match shape {
+        Circle: return 3.0 * shape.radius * shape.radius;
+        Square: return shape.side * shape.side;
+        default: return 0;
+    }
+}
+
+int main() {
+    std::cout << area(Square()) << "\n"; // prints 4
+}
+```
+
+With `=>`, `match` is an expression. `as` names the value when it is not a
+simple variable. When nothing matches, the expression throws
+`std::runtime_error`.
+
+```cpp
+int roll() { return 6; }
+
+int main() {
+    std::string text = match roll() as n {
+        case 6 => "win";
+        int if (n > 3) => "good";
+        default => "bad";
+    };
+    std::cout << text << "\n"; // prints win
+}
+```
+
+`break` and `continue` inside a case belong to the enclosing loop.
+
+## Null safety
+
+`?->` accesses a member only when the pointer is not null. `??` gives a value
+to use instead.
+
+```cpp
+struct Weapon { int damage = 7; };
+struct Player {
+    Weapon* weapon = nullptr;
+    void update() { std::cout << "updated\n"; }
+};
+
+int main() {
+    Weapon axe;
+    Player ann;
+    Player* some = &ann;
+    Player* none = nullptr;
+
+    some?->update();                                      // prints updated
+    none?->update();                                      // nothing
+    std::cout << (none?->weapon?->damage ?? 1) << "\n";   // prints 1
+    some?->weapon = &axe;                                 // skipped when null
+    std::cout << (some?->weapon?->damage ?? 1) << "\n";   // prints 7
+
+    std::optional<int> missing;
+    int value = missing ?? 10;
+    std::cout << value << "\n";                           // prints 10
+}
+```
+
+- `?->` works on raw and smart pointers. A chain stops at the first null.
+  Without `??`, the result is then the default value of the member type (`0`,
+  `""`, `nullptr`…).
+- `a ?? b` accepts pointers, `std::optional`, `dynamic` and `?->` chains. `b`
+  is only computed when needed; it can be a `throw`.
+- `??` binds less tightly than `+` and more tightly than comparisons and `<<`.
+
+## Custom decorators
+
+A decorator wraps functions. `func` is the decorated function.
+
+```cpp
+void @log(const std::string& name, int level = 1) -> func(...) {
+    std::cout << std::string(level, '>') << " " << name << "\n";
+    func(...);
+    std::cout << "done\n";
+}
+
+@log("adding", level=2)
+int add(int a, int b) { return a + b; }
+
+int main() {
+    int sum = add(1, 2);
+    // prints >> adding
+    // prints done
+    std::cout << sum << "\n"; // prints 3
+}
+```
+
+- `func(...)` accepts any signature and forwards the arguments.
+  `func(int a)` is for functions with exactly these parameters, which the
+  decorator can then use and change.
+- A `void` decorator keeps the result of the function. To compute the result,
+  give the decorator a return type, or `auto`, and use `return`.
+- Several decorators can be stacked: the first one written is the outermost.
+- They apply to functions and methods that have a body: static, virtual,
+  `const`, templates, defined in or out of the class.
+- They can be templates and belong to namespaces.
+
+```cpp
+namespace tools {
+    template <class Error>
+    auto @retry(int attempts) -> func(...) {
+        for (int i = 1; i < attempts; ++i) {
+            try { return func(...); } catch (const Error&) {}
+        }
+        return func(...);
+    }
+}
+
+int calls = 0;
+
+@tools::retry<std::runtime_error>(3)
+int unstable() {
+    if (++calls < 3) throw std::runtime_error("again");
+    return calls;
+}
+
+int @twice() -> func(int x) { return func(x) + func(x); }
+@twice int next(int x) { return x + 1; }
+
+int main() {
+    std::cout << unstable() << "\n"; // prints 3
+    std::cout << next(4) << "\n";    // prints 10
+}
+```
+
+## Reflection
+
+`@register` makes a class known by name at run time; `@exposed` does the same
+for its public fields, properties, methods and operators.
+
+```cpp
+@register class Enemy {
+public:
+    @exposed int health = 10;
+    @exposed int hit(int damage, int times = 1) { health -= damage * times; return health; }
+    virtual ~Enemy() = default;
+};
+@register class Boss : public Enemy {
+public:
+    @exposed std::string title = "boss";
+};
+
+int main() {
+    std::string type = "Boss";                          // read from a file, typed by the user…
+    std::unique_ptr<Enemy> enemy = stde::factory_unique<Enemy>(type);
+
+    enemy->get_member("health") = 50;                   // write
+    int health = enemy->get_member("health");           // read
+    std::cout << health << "\n";                        // prints 50
+    std::cout << enemy->get_member("hit")(5, 2).as<int>() << "\n"; // prints 40
+    std::cout << enemy->get_member("title").as<std::string>() << "\n"; // prints boss
+}
+```
+
+| | |
+|---|---|
+| `stde::factory_new("A")` | new object, converted to the pointer it is assigned to |
+| `new stde::factory_find("A")()` | the same, in the style of `new A()` |
+| `stde::factory_unique<Base>("A")` | the same in a `std::unique_ptr<Base>` |
+| `object.get_member("x")` | member of the real class of the object, inherited ones included |
+| `stde::is_registered("A")` | |
+| `stde::class_names()` | names of all the registered classes |
+| `stde::member_names("A")` | names of the exposed members |
+
+Names include the namespace: `"game::Boss"`. Values are converted (`int` to
+`double`…). An unknown class or member, a wrong type, a `const` field or a null
+object throws `std::runtime_error`. A class needs a default constructor to be
+created by name. Class templates cannot be registered.
+
+## Enums
+
+Enums can be converted to and from their names, without any declaration.
+
+```cpp
+enum class Color { Red, Green = 4, Blue };
+
+int main() {
+    std::cout << stde::enum_to_string(Color::Green) << "\n";                   // prints Green
+    Color blue = stde::string_to_enum<Color>("Blue");
+    Color other = stde::enum_parse<Color>("Pink") ?? Color::Red;
+    std::cout << (int)blue << (int)other << stde::enum_count<Color>() << "\n"; // prints 503
+    for (Color c : stde::enum_values<Color>()) std::cout << (int)c << " "; // prints 0 4 5
+}
+```
+
+| | |
+|---|---|
+| `enum_to_string(value)` | name; throws for a value that has none |
+| `string_to_enum<E>(name)` | value; throws for an unknown name |
+| `enum_parse<E>(name)` | `std::optional<E>` |
+| `enum_names<E>()`, `enum_values<E>()`, `enum_count<E>()` | in declaration order |
+| `enum_has_value(value)`, `enum_has_name<E>(name)` | |
+| `get_enum_info<E>()` | the whole description |
+
+All are in `stde::`. cxxe registers the enums it sees in a file that uses these
+functions. `@register` on the enum does it explicitly, for example when the
+functions are only called from another file.
+
+## Serialization
+
+`@serializable` makes a class convertible to and from JSON.
+
+```cpp
+#include <json>
+
+enum class Mode { Easy, Hard };
+
+@serializable struct Settings {
+    int width = 800;
+    Mode mode = Mode::Easy;
+    std::vector<std::string> recent;
+};
+
+int main() {
+    Settings settings;
+    settings.mode = Mode::Hard;
+    settings.recent = {"a", "b"};
+    std::cout << stde::to_json(settings) << "\n"; // prints {"width":800,"mode":"Hard","recent":["a","b"]}
+
+    auto loaded = stde::from_json<Settings>(stde::Json::parse("{\"width\": 1024}"));
+    std::cout << loaded.width << stde::enum_to_string(loaded.mode) << "\n"; // prints 1024Easy
+}
+```
+
+All the non-static fields are included, private and inherited ones too (the base
+class must be `@serializable`). See [`<json>`](stdlib.md#json) for the
+supported types.
+
+## Lifecycle decorators
+
+They document the evolution of an API, on any declaration.
+
+```cpp
+@deprecated("use load_v2") int load() { return 1; }  // the C++ compiler warns when it is used
+@since("1.2") int load_v2() { return 2; }            // documentation, shown by the editor
+@experimental("the result may change") int fast_load() { return 3; }
+
+struct Point {
+    @deprecated int abscissa = 0;
+    @since("2.0") int x = 0;
+};
+```
+
+Using an `@experimental` element also gives a warning, unless
+`CXXE_ALLOW_EXPERIMENTAL` is defined (`-DCXXE_ALLOW_EXPERIMENTAL`).
+
+## Headers
+
+Put declarations that use these features in a `.hppe` file and include it from
+`.cppe` files. cxxe translates `player.hppe` to `player.hpp` and redirects the
+`#include`. Properties, named arguments and decorators then work across files.
+
+```cpp skip
+// player.hppe
+#pragma once
+class Player {
+public:
+    int score = 0;
+    property score { get { return score; } set { score = value < 0 ? 0 : value; } }
+    void move(int dx, int dy = 0);
+};
+
+// main.cppe
+#include "player.hppe"
+
+int main() {
+    Player p;
+    p.score = -5;
+    p.move(dy=2, dx=1);
+}
+```
+
+`cxxe build` and the CMake functions translate the headers automatically.
+
+## Notes
+
+- `dynamic` is a reserved type name, except where the code declares something
+  called `dynamic`. The other words (`property`, `match`, `defer`, `as`…) are
+  only special where they start one of these constructs, and remain usable as
+  names.
+- The code of a macro (`#define`) is not translated.
+- cxxe does not evaluate `#if`: both branches are read.
+- The generated code needs C++17 or later.
+- Signals (`signal: variable { … }`) were abandoned. Use a property with an
+  [`<event>`](stdlib.md#event).

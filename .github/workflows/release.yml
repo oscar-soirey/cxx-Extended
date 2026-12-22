@@ -1,0 +1,100 @@
+name: Release
+
+# Pushing a tag such as v0.3.0 builds the packages and publishes them in a
+# GitHub release. A manual run only builds them (see the artifacts of the run).
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    name: ${{ matrix.platform }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        include:
+          - { os: ubuntu-22.04, platform: linux-x64 }
+          - { os: windows-latest, platform: win32-x64 }
+          - { os: macos-latest, platform: darwin-arm64 }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        shell: bash
+        run: |
+          options=(-DCMAKE_BUILD_TYPE=Release)
+          # no dependency on the Visual C++ redistributable
+          if [ "$RUNNER_OS" = Windows ]; then options+=(-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded); fi
+          cmake -S Compiler -B build "${options[@]}"
+          cmake --build build --config Release --parallel
+          cmake --install build --config Release --prefix cxxe-${{ matrix.platform }}
+          cmake -S Tools/Ls -B build-ls "${options[@]}"
+          cmake --build build-ls --config Release --parallel
+          cmake --install build-ls --config Release --prefix cxxe-${{ matrix.platform }}
+          cp README.md cxxe-${{ matrix.platform }}/
+          if [ -f LICENSE ]; then cp LICENSE cxxe-${{ matrix.platform }}/; fi
+          cp -r skills cxxe-${{ matrix.platform }}/
+      - name: Test
+        shell: bash
+        if: runner.os != 'Windows'
+        run: python3 Tests/run_tests.py --cxxe cxxe-${{ matrix.platform }}/cxxe Language Errors
+      - name: Archive
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then
+            7z a cxxe-${{ matrix.platform }}.zip cxxe-${{ matrix.platform }}
+          else
+            tar czf cxxe-${{ matrix.platform }}.tar.gz cxxe-${{ matrix.platform }}
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-${{ matrix.platform }}
+          path: |
+            cxxe-${{ matrix.platform }}.zip
+            cxxe-${{ matrix.platform }}.tar.gz
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: server-${{ matrix.platform }}
+          path: cxxe-${{ matrix.platform }}/cxxe-language-server*
+
+  vscode:
+    name: VS Code extension
+    needs: package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - uses: actions/download-artifact@v4
+        with: { pattern: server-*, path: servers }
+      - name: Package with the language servers of every platform
+        run: |
+          for platform in linux-x64 win32-x64 darwin-arm64; do
+            mkdir -p Tools/Extensions/Vscode/Source/server/$platform
+            cp servers/server-$platform/* Tools/Extensions/Vscode/Source/server/$platform/
+          done
+          chmod +x Tools/Extensions/Vscode/Source/server/*/cxxe-language-server*
+          cd Tools/Extensions/Vscode/Source
+          npx --yes @vscode/vsce@3 package --skip-license --allow-missing-repository -o "$GITHUB_WORKSPACE/"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-vscode
+          path: "*.vsix"
+          if-no-files-found: error
+
+  publish:
+    name: GitHub release
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [package, vscode]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { pattern: package-*, path: packages, merge-multiple: true }
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" packages/* --repo "$GITHUB_REPOSITORY" --title "C++Extended $GITHUB_REF_NAME" --generate-notes
