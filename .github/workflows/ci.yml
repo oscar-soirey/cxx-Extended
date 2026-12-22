@@ -96,6 +96,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Embedded runtime is up to date
         run: python3 Compiler/Tools/embed_runtime.py --check
+      - name: Website is up to date
+        run: python3 docs/build_site.py --check
       - name: Documentation examples compile
         run: |
           cmake -S Compiler -B build && cmake --build build --parallel
