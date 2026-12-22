@@ -53,7 +53,7 @@ build/compare_lexers /usr/include
 
 ## Defects of the language found by writing it
 
-All are fixed on `main`, with a test:
+All are fixed on `main`:
 
 - a decorator on an `extern "C"` function gave invalid C++;
 - the fields of `typedef struct { … } Name;` could not be named: `Name{x=1}`;
