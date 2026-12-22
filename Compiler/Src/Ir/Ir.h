@@ -113,37 +113,43 @@ typedef enum {
     N_TYPEID_EXPR,
     N_NOEXCEPT_EXPR,
     N_TYPE_TRAIT,
+    N_DEFER_STMT,
+    N_NULL_SAFE,
+    N_COALESCE,
+    N_INTERP_STRING,
     N_UNKNOWN
 } NodeKind;
 
-#define NF_ACCESS_MASK       0x00000003u
+/* Member access (N_FIELD_DECL, N_METHOD, N_PROPERTY, nested types) */
+#define NF_ACCESS_MASK         0x00000003u
+#define NF_ACCESS_PRIVATE      0x00000000u
+#define NF_ACCESS_PROTECTED    0x00000001u
+#define NF_ACCESS_PUBLIC       0x00000002u
 
-#define NF_ACCESS_PRIVATE    0x00000000u
+/* N_DECORATOR */
+#define NF_DECORATOR_NATIVE    0x00000010u /* built into the language */
+#define NF_DECORATOR_REGISTER  0x00000020u
+#define NF_DECORATOR_EXPOSED   0x00000040u
+#define NF_DECORATOR_CUSTOM    0x00000080u /* resolved to a N_CUSTOM_DECORATOR */
+#define NF_DECORATOR_VARIADIC  0x00000100u /* N_DECORATOR_TARGET written func(...) */
+#define NF_DECORATOR_LIFECYCLE 0x00000200u /* @deprecated, @since, @experimental */
+#define NF_DECORATOR_SERIALIZE 0x00000400u
 
-#define NF_ACCESS_PROTECTED  0x00000001u
+/* Decorated declarations */
+#define NF_REGISTERED          0x00000800u
+#define NF_EXPOSED             0x00001000u
+#define NF_SERIALIZABLE        0x00002000u
 
-#define NF_ACCESS_PUBLIC     0x00000002u
-
-#define NF_DECORATOR_NATIVE  0x00000010u
-
-#define NF_DECORATOR_REGISTER 0x00000020u
-
-#define NF_DECORATOR_EXPOSED  0x00000040u
-
-#define NF_REGISTERED         0x00000800u
-
-#define NF_EXPOSED            0x00001000u
-
-#define NF_GET_MEMBER_RUNTIME 0x00002000u
-
-#define NF_DECORATOR_CUSTOM   0x00000080u
-
-#define NF_DECORATOR_VARIADIC 0x00000100u
-
-#define NF_EXTERNAL_DECL     0x00004000u
-
-#define NF_INCLUDE_NEXT      0x00008000u
-#define NF_PARAM_HAS_DEFAULT 0x00010000u /* N_PARAM_DECL: value holds the default expression */
+#define NF_EXTERNAL_DECL       0x00004000u /* imported from an included header: owns no token */
+#define NF_INCLUDE_NEXT        0x00008000u
+#define NF_PARAM_HAS_DEFAULT   0x00010000u /* N_PARAM_DECL: value holds the default expression */
+#define NF_HAS_INITIALIZER     0x00020000u /* variable, field, parameter: value holds the initialiser */
+#define NF_ARRAY               0x00040000u /* declared as T name[...] */
+#define NF_FORWARD_DECL        0x00080000u /* `class X;` */
+#define NF_PROPERTY_COMPUTED   0x00100000u /* `property T name`: no backing field */
+#define NF_PROPERTY_OP         0x00200000u /* N_ASSIGN_EXPR, N_UNARY_EXPR on a property */
+#define NF_ENUM_SCOPED         0x00400000u /* enum class */
+#define NF_IN_FUNCTION         0x00800000u /* expression where a [&] lambda is allowed */
 
 typedef struct {
     NodeKind kind;
@@ -158,6 +164,16 @@ typedef struct {
     char *value;
     char *resolved_name;
     uint64_t aux;
+    /* Positions the emitter needs, UINT64_MAX when unused:
+         functions          tok_a `(` of the parameters, tok_b `{` of the body
+         classes, enums     tok_b `{`
+         property get/set   tok_a = tok_b = `{`
+         property accesses  tok_a separator (`.` `->` `?->`), tok_b operator
+         defer              tok_a, tok_b first and last token of the body
+         match              tok_a last token of the subject, tok_b `{`
+         null-safe chains   tok_a the `?->`; coalescing: tok_a the `??` */
+    uint64_t tok_a;
+    uint64_t tok_b;
     int64_t parent;
     int64_t first_child;
     int64_t last_child;

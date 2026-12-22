@@ -58,20 +58,10 @@ void ir_replace_nodes(IR *dst, IR *src) {
 }
 
 void ir_free(IR *ir) {
-    size_t i;
     free(ir->source);
     free(ir->path);
     tokens_free(&ir->tokens);
-    for (i = 0; i < ir->node_count; ++i) {
-        free(ir->nodes[i].name);
-        free(ir->nodes[i].qualified);
-        free(ir->nodes[i].type);
-        free(ir->nodes[i].return_type);
-        free(ir->nodes[i].operator_spelling);
-        free(ir->nodes[i].value);
-        free(ir->nodes[i].resolved_name);
-    }
-    free(ir->nodes);
+    ir_free_nodes(ir);
     memset(ir, 0, sizeof(*ir));
 }
 
@@ -82,6 +72,7 @@ int64_t ir_add_node(IR *ir, NodeKind kind, uint64_t first, uint64_t last, int64_
     n.first_tok = first;
     n.last_tok = last;
     n.parent = parent;
+    n.tok_a = n.tok_b = UINT64_MAX;
     n.first_child = n.last_child = n.next_sibling = n.prev_sibling = -1;
     if (ir->node_count == ir->node_cap) {
         ir->node_cap = ir->node_cap ? ir->node_cap * 2 : 1024;
@@ -126,7 +117,8 @@ const char *node_kind_name(NodeKind k) {
         K(N_INDEX_EXPR); K(N_BINARY_EXPR); K(N_UNARY_EXPR); K(N_TERNARY_EXPR); K(N_ASSIGN_EXPR);
         K(N_CAST_EXPR); K(N_NEW_EXPR); K(N_DELETE_EXPR); K(N_LAMBDA); K(N_THIS_EXPR);
         K(N_INIT_LIST); K(N_LITERAL); K(N_SIZEOF_EXPR); K(N_ALIGNOF_EXPR); K(N_TYPEID_EXPR);
-        K(N_NOEXCEPT_EXPR); K(N_TYPE_TRAIT); K(N_UNKNOWN);
+        K(N_NOEXCEPT_EXPR); K(N_TYPE_TRAIT); K(N_DEFER_STMT); K(N_NULL_SAFE);
+        K(N_COALESCE); K(N_INTERP_STRING); K(N_UNKNOWN);
     }
 #undef K
     return "N_UNKNOWN";

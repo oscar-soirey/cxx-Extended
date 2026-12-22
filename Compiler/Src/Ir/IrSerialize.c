@@ -8,7 +8,7 @@
 #include "Ir/IrSerialize.h"
 #include "Core/Memory.h"
 #include "Ir/Ir.h"
-#include "Lexer/Token.h"
+#include "Lexer/Lexer.h"
 
 static void w_u32(FILE *f, uint32_t x) { if (fwrite(&x, sizeof(x), 1, f) != 1) die("write error"); }
 
@@ -81,6 +81,8 @@ void save_ir(const IR *ir, const char *path) {
         w_str(f, n->value);
         w_str(f, n->resolved_name);
         w_u64(f, n->aux);
+        w_u64(f, n->tok_a);
+        w_u64(f, n->tok_b);
     }
     if (fclose(f) != 0) die("cannot close '%s'", path);
 }
@@ -109,6 +111,7 @@ void load_ir(IR *ir, const char *path) {
         r_u64(f, &t->byte_start); r_u64(f, &t->byte_end);
         t->trivia = r_str(f); t->text = r_str(f);
     }
+    tokens_link_brackets(&ir->tokens);
     r_u64(f, &n);
     ir->nodes = (IRNode *)xcalloc((size_t)n, sizeof(*ir->nodes));
     ir->node_count = ir->node_cap = (size_t)n;
@@ -127,6 +130,8 @@ void load_ir(IR *ir, const char *path) {
         x->name = r_str(f); x->qualified = r_str(f); x->type = r_str(f); x->return_type = r_str(f);
         x->operator_spelling = r_str(f); x->value = r_str(f); x->resolved_name = r_str(f);
         r_u64(f, &x->aux);
+        r_u64(f, &x->tok_a);
+        r_u64(f, &x->tok_b);
     }
     fclose(f);
 }
