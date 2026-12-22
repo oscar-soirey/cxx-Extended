@@ -1,0 +1,271 @@
+---
+name: cxx-extended
+description: Write, read, fix and build C++Extended (cxxe) code - .cppe and .hppe files with named arguments, properties, decorators, defer, match, dynamic, ?->, ??, $"strings", reflection and the stde library. Use whenever a project contains .cppe/.hppe files or CXXE.cmake, or the user mentions C++Extended, cxxe or stde.
+---
+
+# C++Extended
+
+C++Extended is C++ plus the constructs below. `cxxe` translates `.cppe` to
+standard C++17, then a normal C++ compiler builds it. **Any valid C++ is valid
+C++Extended**: write normal modern C++, and use these constructs where they make
+it shorter. Do not invent others: what is not listed here does not exist (no
+`signal`, `async`, `fn`, `let`, `import`, optional types `T?`…).
+
+## Workflow
+
+```sh
+cxxe check file.cppe             # errors of the language only, fast
+cxxe run file.cppe [args]        # build and run one file
+cxxe build a.cppe b.cppe c.cpp -o app -- -O2 -lm   # options of the C++ compiler after --
+cxxe translate file.cppe -       # show the generated C++
+```
+
+- `-I <dir>` and `-std=c++20` (default) go **before** the command.
+- After editing, run `cxxe check`, then build: `check` does not see C++ errors.
+  Errors of both refer to the lines of the `.cppe` file.
+- If `cxxe` is missing, look for it in the project, or build it:
+  `git clone https://github.com/oscar-soirey/cxx-Extended`, then
+  `cmake -S Compiler -B build && cmake --build build` (gives `build/cxxe`; keep
+  `build/stde` next to it).
+- CMake: `include(CXXE)`, then `cxxe_add_executable(app src/main.cppe INCLUDE_DIRS include)`
+  and `cxxe_add_library(lib STATIC …)`. They accept `.cppe`, `.hppe`, `.cpp`.
+- Never edit generated `.cpp`/`.hpp` files or `cxxe_runtime.*`.
+
+Files: `.cppe` for sources, `.hppe` for headers that use these constructs,
+included as `#include "x.hppe"`. Include the usual standard headers yourself.
+The namespace of the library is `stde` (not `std`).
+
+## Constructs
+
+### Named arguments
+
+```cpp
+int area(int width, int height = 2, int depth = 1) { return width * height * depth; }
+struct Style { int size = 12; bool bold = false; int color = 0; };
+
+int main() {
+    int a = area(depth=4, width=3);      // any order; the others take their default
+    int b = area(3, depth=2);            // positional first
+    Style s{color=7, bold=true};         // fields of an aggregate; constructors too
+    return a + b + s.size - 24 - 12 - 12;
+}
+```
+
+The declaration must be visible to cxxe (same file or included header).
+Trap: `f(x = 1)` where `f` has a parameter `x` is a named argument. To assign a
+variable, write `f((x = 1))`.
+
+### Properties
+
+```cpp
+class Character {
+public:
+    int health = 100;                                     // the variable
+    property health {                                     // same name, right after it
+        get { return health; }
+        set { health = std::clamp(value, 0, 100); }       // `value` is the assigned value
+    }
+    property bool alive { get { return health > 0; } }    // computed: type, no variable
+    void hit(int n) { this->health -= n; }                // this-> uses the property
+};
+
+int main() {
+    Character c;
+    c.health = 150;                                       // set
+    c.health -= 30;                                       // get, then set
+    c.hit(500);
+    return c.alive ? 1 : 0;                               // no parentheses
+}
+```
+
+- **Inside the class, the bare name is the raw variable**; `this->name` calls the
+  accessors. In constructors and private code, choose deliberately.
+- Omit `set` for a read-only property, `get` to only filter writes.
+- Not possible: arrays, static variables, a reference or pointer to the
+  property (`&c.health`), `const` accessors written by hand (`get` is already
+  `const`).
+
+### defer
+
+```cpp body
+std::FILE* file = std::fopen("x", "r");
+defer { if (file) std::fclose(file); }   // runs when the scope ends, however it ends
+defer std::puts("bye");                  // one statement; reverse order: this one first
+```
+
+No `return` inside, nor `break`/`goto` leaving the block. Prefer RAII types when
+they exist.
+
+### Interpolated strings
+
+```cpp body
+std::string name = "Ann";
+double ratio = 0.256;
+std::string s = $"{name}: {ratio:.1%}, {name.size():03}, {{braces}}";  // Ann: 25.6%, 003, {braces}
+std::cout << $"{(ratio > 1 ? "big" : "small")}\n";   // a conditional needs parentheses
+```
+
+Result: `std::string`. Formats are those of `std::format`. Any type with
+`operator<<` works. The language server and the compiler reject `{}`.
+
+### dynamic
+
+```cpp body
+dynamic v = 42;                       // any copyable type
+v = std::string("text");              // a literal "text" would be held as const char*
+if (v.is<std::string>()) std::cout << v.as<std::string>().size();  // as<T>: exact type or throws std::bad_any_cast
+double d = dynamic(3).to<double>();   // to<T>: converts
+if (auto* p = v.get_if<std::string>()) p->clear();
+std::vector<dynamic> list = {1, 2.5, "x"};
+dynamic sum = list[0] + list[1];      // + - * / == < << work, or throw std::runtime_error
+```
+
+### match
+
+```cpp
+std::string describe(dynamic value) {
+    match value {
+        case 0: return "zero";                 // values need `case`, except literals
+        case 1, 2: return "small";             // several values
+        case 3 ... 9: return "medium";         // inclusive range
+        int if (value < 0): return "negative"; // type with a guard
+        int: return std::to_string(value * 2); // value IS an int here
+        float, double: return "real";          // several types
+        std::string: return value;
+        default: return "?";                   // last
+    }
+}
+
+enum class Color { Red, Green };
+
+int main() {
+    Color color = Color::Green;
+    std::string text = match color {           // expression: `=>`, one value, `;` after each
+        case Color::Red => "stop";
+        default => "go";
+    };
+    int n = match text.size() * 2 as size { case 4 => 1; default => (int)size; };  // `as` names an expression
+    return text == "go" && n == 1 && describe(7) == "medium" ? 0 : 1;
+}
+```
+
+- No fall-through and no `break` needed: `break`/`continue` act on the enclosing
+  loop.
+- Types: on `dynamic`, `std::any`, `std::variant`, and references or pointers to
+  polymorphic classes (`Circle:` performs the cast).
+- Statement form uses `:`, expression form uses `=>`. Do not mix them.
+- An expression without `default` throws `std::runtime_error` when nothing
+  matches.
+
+### Null safety
+
+```cpp
+struct Weapon { int damage = 7; };
+struct Player { Weapon* weapon = nullptr; int hp = 3; void update() {} };
+
+int main() {
+    Player* player = nullptr;
+    player?->update();                             // skipped when null
+    player?->hp = 5;                               // also skipped
+    int damage = player?->weapon?->damage ?? 1;    // 1
+    std::optional<int> port;
+    int p = port ?? 8080;                          // pointers, optional, dynamic
+    std::cout << (port ?? 1) + 1 << "\n";          // prints 2
+    return damage == 1 && p == 8080 ? 0 : 1;
+}
+```
+
+Raw and smart pointers. Without `??`, a null gives the default value of the
+member type. `??` binds less tightly than `+` (`a ?? b + 1` is `a ?? (b + 1)`):
+use parentheses. `x ?? throw std::runtime_error("…")` is allowed.
+
+### Custom decorators
+
+```cpp
+void @log(const std::string& name, int level = 0) -> func(...) {   // void: the result of func is kept
+    std::cout << std::string(level, ' ') << name << "\n";
+    func(...);                                                      // forwards the arguments, literally `...`
+}
+template <class Error>
+auto @retry(int attempts) -> func(...) {                            // auto: return it yourself
+    for (int i = 1; i < attempts; ++i) try { return func(...); } catch (const Error&) {}
+    return func(...);
+}
+int @doubled() -> func(int x) { return func(x) * 2; }               // only for functions taking (int)
+
+@log("adding", level=1)
+@retry<std::runtime_error>(3)
+int add(int a, int b) { return a + b; }
+
+@doubled int next(int x) { return x + 1; }
+
+int main() { return add(1, 2) == 3 && next(1) == 4 ? 0 : 1; }
+```
+
+Declared at file, namespace or header level, used as `@ns::name(args)` on a
+function or method **definition** (not a declaration, constructor, operator or
+lambda). The first decorator written is the outermost.
+
+### Built-in decorators
+
+| | |
+|---|---|
+| `@register` | class (not a template) or enum known by name at run time |
+| `@exposed` | public field, property or method usable through `get_member`; the class needs `@register` |
+| `@serializable` | class or struct for `<json>`; all fields, private and inherited included |
+| `@deprecated("why")`, `@since("1.2")`, `@experimental("why")` | any declaration |
+
+```cpp
+#include <json>
+
+enum class Mode { Easy, Hard };        // no @register needed for the enum functions
+
+@register @serializable class Entity {
+public:
+    @exposed int health = 10;
+    Mode mode = Mode::Hard;
+    @exposed int hit(int n) { return health -= n; }
+    virtual ~Entity() = default;
+};
+
+int main() {
+    std::unique_ptr<Entity> e = stde::factory_unique<Entity>("Entity");  // or: Entity* p = stde::factory_new("Entity");
+    e->get_member("health") = 50;                       // names include the namespace: "game::Entity"
+    int left = e->get_member("hit")(8).as<int>();
+    std::cout << left << "\n";                          // prints 42
+    std::cout << stde::to_json(*e) << "\n";             // prints {"health":42,"mode":"Hard"}
+    auto copy = stde::from_json<Entity>(stde::Json::parse("{\"health\": 1}"));   // missing keys keep their default
+    std::cout << stde::enum_to_string(copy.mode) << "\n"; // prints Hard
+    Mode mode = stde::enum_parse<Mode>("Nope") ?? Mode::Easy;   // string_to_enum throws instead
+    return (int)mode + stde::enum_count<Mode>() - 2;
+}
+```
+
+Others: `class_names()`, `member_names("A")`, `is_registered("A")`,
+`enum_values<E>()`, `enum_names<E>()`, `enum_has_value(v)`,
+`enum_has_name<E>("A")`. Errors throw `std::runtime_error`.
+
+## Library
+
+All in `stde::`.
+
+| Header | Main contents |
+|---|---|
+| `<json>` | `Json::parse(text)`, `try_parse`, `Json::object({{"a", 1}})`, `Json::array({1})`, `json["a"][0]`, `.dump(2)`, `.find("a")`, `.contains`, `.push`, `.as_string()` / `as_integer` / `as_double` / `as_bool` / `as_array` / `as_object`, `.get<T>()`; `to_json(x)`, `from_json<T>(json)`; `JsonError` |
+| `<text>` | `split`, `split_words`, `split_lines`, `join(range, ", ")`, `trim`, `replace_all`, `starts_with`, `ends_with`, `contains`, `to_lower`, `to_upper`, `repeat`, `parse<int>("42")` (optional) |
+| `<file>` | `read_text`, `try_read_text` (optional), `read_lines`, `write_text`, `append_text` |
+| `<event>` | `Event<int> e; Connection c = e.subscribe([](int v) {…}); e(3); c.disconnect();` the subscription ends with `c`: store it, or `detach()` |
+| `<ioutput>` | `IOutput` (override `write(std::string_view)`), `OutputRedirection r(output);` until the end of the scope, `StringOutput`, `FileOutput`, `capture_output(function)` |
+| `<dynamic_list>` | `DynamicList l = {1, "a"}; l.push(x); l.of<int>(); l.at<int>(0); l.each<int>(f); l.remove<int>();` |
+| `<stopwatch>` | `Stopwatch w; w.seconds(); w.milliseconds(); w.restart(); measure(function)` |
+
+## Limits
+
+- Macro bodies are not translated: no construct inside `#define`.
+- `#if` is not evaluated: code in both branches must be readable by cxxe.
+- `dynamic` is a reserved type name. `property`, `match`, `defer`, `value`, `get`,
+  `set`, `as` stay usable as ordinary names.
+- To run something when a variable changes, use a property whose `set` calls an
+  `stde::Event`.
+
+Full documentation: https://github.com/oscar-soirey/cxx-Extended/tree/main/docs
