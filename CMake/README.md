@@ -1,8 +1,16 @@
 # CMake integration
 
-`CXXE.cmake` provides `cxxe_add_executable` and `cxxe_add_library`, which accept
-`.cppe` and `.hppe` files. See the
-[documentation](../docs/cli.md#cmake), the comments at the top of
+One line lets a target contain `.cppe`, `.hppe` and `.he` files:
+
+```cmake
+list(APPEND CMAKE_MODULE_PATH "/path/to/cxxe/CMake")
+include(CXXE)
+add_executable(app src/main.cppe src/util.cpp)
+cxxe_enable(app)
+```
+
+See the [documentation](../docs/cli.md#cmake), the
+[migration guide](../docs/migration.md), the comments of
 [`CXXE.cmake`](CXXE.cmake), and the project in [`example/`](example):
 
 ```sh
