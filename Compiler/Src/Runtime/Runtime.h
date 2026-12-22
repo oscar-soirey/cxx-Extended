@@ -9,10 +9,12 @@
 
 #include "Core/Common.h"
 
-extern const char CXXE_RUNTIME_HPP[];
-extern const char CXXE_RUNTIME_CPP[];
+/* Lines of the embedded files, NULL-terminated. */
+extern const char *const CXXE_RUNTIME_HPP[];
+extern const char *const CXXE_RUNTIME_CPP[];
+/* `cxxe runtime ...`; argv[0] is "runtime". Returns the exit code. */
 int cxxe_runtime_command(int argc, char **argv);
-extern const size_t CXXE_RUNTIME_HPP_SIZE;
-extern const size_t CXXE_RUNTIME_CPP_SIZE;
+/* Writes cxxe_runtime.hpp and .cpp into directory (created if needed). */
+int cxxe_runtime_export(const char *directory);
 
 #endif /* CXXE_RUNTIME_RUNTIME_H */
