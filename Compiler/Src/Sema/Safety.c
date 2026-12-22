@@ -11,6 +11,7 @@
 #include "Core/Common.h"
 #include "Sema/Safety.h"
 #include "Core/Memory.h"
+#include "Core/StrBuf.h"
 #include "Lexer/TokenNav.h"
 #include "Sema/TypeLookup.h"
 
@@ -349,10 +350,6 @@ static void check_field(IR *ir, const IRNode *f) {
     if (plain && (tok_is(tv, name + 1, ";") || tok_is(tv, name + 1, ","))) add_check(ir, SC_INIT, name, name);
 }
 
-/* ------------------------------------------------------------------------- */
-/* Whole file                                                                 */
-/* ------------------------------------------------------------------------- */
-
 /* Statement (or for header part) starting at a: its last token before `;`. */
 static size_t statement_end(const TokenVec *tv, size_t a, size_t limit) {
     size_t i;
@@ -371,6 +368,85 @@ static int is_statement_start(const TokenVec *tv, size_t i) {
     if (tok_is(tv, j, ";") || tok_is(tv, j, "{") || tok_is(tv, j, "}") || tok_is(tv, j, ":") || tv->v[j].kind == TK_PP) return 1;
     return tok_is(tv, j, "(") && j > 0 && tok_is_any(tv, j - 1, headers);
 }
+
+/* ------------------------------------------------------------------------- */
+/* Data races                                                                 */
+/* ------------------------------------------------------------------------- */
+
+/* Variables declared in a..b, names separated and surrounded by spaces. */
+static void names_declared(const TokenVec *tv, size_t a, size_t b, Str *names) {
+    size_t i, k, n;
+    for (i = a; i <= b; ++i) {
+        LocalVar *vars;
+        if (i > a && !is_statement_start(tv, i)) continue;
+        n = local_variables(tv, i, statement_end(tv, i, b) - 1, &vars);
+        for (k = 0; k < n; ++k) { str_ch(names, ' '); str_put(names, tok_text(tv, vars[k].name)); str_ch(names, ' '); }
+        free(vars);
+    }
+}
+
+static int has_name(const Str *names, const char *name) {
+    const char *hit = names->data;
+    size_t n = strlen(name);
+    while (hit && (hit = strstr(hit, name)) != NULL) {
+        if (hit > names->data && hit[-1] == ' ' && hit[n] == ' ') return 1;
+        hit++;
+    }
+    return 0;
+}
+
+/* Several threads run a..b: what is declared outside can only be read, unless
+   it is atomic, locked, or an element chosen by the loop variable. */
+static void check_shared_writes(const IR *ir, const IRNode *node, const uint8_t *safe) {
+    static const char *const changing[] = { "push_back", "emplace_back", "push_front", "insert", "emplace", "erase", "clear", "resize", "reserve", "assign",
+        "append", "pop_back", "pop_front", "pop", "push", "reset", "swap", NULL };
+    const TokenVec *tv = &ir->tokens;
+    size_t a = (size_t)node->tok_a, b = (size_t)node->tok_b, i;
+    Str inner, loop;
+    str_init(&inner);
+    str_init(&loop);
+    if (node->kind == N_PARALLEL_FOR) names_declared(tv, (size_t)node->first_tok + 3, a - 2, &loop);
+    names_declared(tv, tok_is(tv, a, "{") ? a + 1 : a, b, &inner);
+    for (i = a; i <= b; ++i) {
+        const char *name = tok_text(tv, i);
+        size_t end, k;
+        int element = 0, written;
+        TypeRef type;
+        if (!safe[i]) continue;
+        if (tok_is(tv, i, "lock") && tok_is(tv, i + 1, "(") && tok_match(tv, i + 1) != TOK_NONE && tok_is(tv, tok_match(tv, i + 1) + 1, "{")) {
+            i = tok_match(tv, tok_match(tv, i + 1) + 1);
+            continue;
+        }
+        if (!tok_is_ident(tv, i) || (i > 0 && (tok_is(tv, i - 1, ".") || tok_is(tv, i - 1, "->") || tok_is(tv, i - 1, "::"))) || tok_is(tv, i + 1, "::") ||
+            has_name(&inner, name) || has_name(&loop, name)) continue;
+        /* the whole name: x, x.y, x[i].y */
+        for (end = i;;) {
+            if (tok_is(tv, end + 1, "[")) {
+                size_t close = tok_match(tv, end + 1);
+                for (k = end + 2; k < close; ++k) if (tok_is_ident(tv, k) && (has_name(&loop, tok_text(tv, k)) || has_name(&inner, tok_text(tv, k)))) element = 1;
+                end = close;
+            } else if ((tok_is(tv, end + 1, ".") || tok_is(tv, end + 1, "->")) && tok_is_ident(tv, end + 2) && !tok_is(tv, end + 3, "(")) end += 2;
+            else break;
+        }
+        written = tok_is_assign_op(tv, end + 1) || tok_is(tv, end + 1, "++") || tok_is(tv, end + 1, "--") || tok_is(tv, i - 1, "++") || tok_is(tv, i - 1, "--") ||
+                  (tok_is(tv, end + 1, ".") && tok_is_any(tv, end + 2, changing) && tok_is(tv, end + 3, "("));
+        if (!written || element || !variable_is_visible(ir, i, name)) continue;
+        if (tok_is(tv, end + 1, "=") && i > 0 && (tok_is(tv, i - 1, "(") || tok_is(tv, i - 1, ","))) continue; /* named argument */
+        if (expr_type(ir, i, end, &type)) {
+            int atomic = strstr(type.text.data, "atomic") != NULL;
+            type_ref_free(&type);
+            if (atomic) continue;
+        }
+        ir_die_at(ir, i, "'%s' is modified by several threads: use lock, std::atomic, or %s", name,
+                  node->kind == N_PARALLEL_FOR ? "stde::parallel_reduce" : "the result of the task");
+    }
+    str_free(&inner);
+    str_free(&loop);
+}
+
+/* ------------------------------------------------------------------------- */
+/* Whole file                                                                 */
+/* ------------------------------------------------------------------------- */
 
 static uint8_t *safe_tokens(const IR *ir) {
     uint8_t *safe = NULL;
@@ -440,6 +516,11 @@ static void check_code(IR *ir, const uint8_t *safe) {
             if (end > i) check_declaration(ir, i, end - 1, type_tokens);
         }
         if (!type_tokens[i]) add_checks(ir, i, first, last);
+    }
+    for (k = 0; k < n; ++k) {
+        const IRNode *task = &ir->nodes[k];
+        if ((task->kind == N_PARALLEL_FOR || (task->kind == N_SPAWN && !tok_is(tv, (size_t)task->tok_b, ")"))) && !(task->flags & NF_EXTERNAL_DECL) &&
+            safe[task->first_tok]) check_shared_writes(ir, task, safe);
     }
     for (k = 0; k < n; ++k)
         if (ir->nodes[k].kind == N_FIELD_DECL && !(ir->nodes[k].flags & NF_EXTERNAL_DECL) && ir->nodes[k].parent >= 0 && ir->nodes[ir->nodes[k].parent].kind != N_UNION && safe[ir->nodes[k].first_tok]) {
