@@ -49,6 +49,18 @@ them (`player.hppe` to `player.hpp`), or let `build` or CMake do it.
 Errors are written `file:line:column: error: message`. The exit code is 0, 1
 for an error in the source, or 2 for a wrong command line.
 
+## Migration
+
+```sh
+cxxe migrate --dry-run src        # what can be done
+cxxe migrate src/player.cpp       # player.cppe
+cxxe migrate --headers include    # also the headers of the folder
+```
+
+Renames C++ files that cxxe gives back unchanged, and updates the
+`CMakeLists.txt` files that name them. See
+[Migrating a C++ project](migration.md).
+
 ## Options
 
 They come before the command.
@@ -56,6 +68,7 @@ They come before the command.
 | Option | |
 |---|---|
 | `-I <dir>` | include directory, repeatable |
+| `-MF <file>` | with `translate`: writes the headers used, for Make and Ninja |
 | `-std=<standard>` | C++ standard used by `build` and `run`: `c++17`, `c++20` (default), `c++23`… |
 | `-h`, `--help` | |
 | `-v`, `--version` | |
@@ -78,25 +91,31 @@ runtime needs C++17 and no other library. `-pthread` is for `<ioutput>`.
 
 ## CMake
 
-`CMake/CXXE.cmake` adds functions that work like those of CMake, with `.cppe`
-and `.hppe` files:
+`CMake/CXXE.cmake` lets the targets of a project contain `.cppe`, `.hppe` and
+`.he` files, with one line per target:
 
 ```cmake
-cmake_minimum_required(VERSION 3.24)
+cmake_minimum_required(VERSION 3.21)
 project(Game LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 
 list(APPEND CMAKE_MODULE_PATH "/path/to/cxxe/CMake")
 include(CXXE)
 
-cxxe_add_library(engine STATIC src/engine.cppe INCLUDE_DIRS include)
-cxxe_add_executable(game src/main.cppe src/util.cpp INCLUDE_DIRS include)
+add_library(engine STATIC src/engine.cppe)
+target_include_directories(engine PUBLIC include)
+cxxe_enable(engine)
+
+add_executable(game src/main.cppe src/util.cpp)
 target_link_libraries(game PRIVATE engine)
+cxxe_enable(game)
 ```
 
-They translate the sources, and the headers found next to them and in
-`INCLUDE_DIRS`, only when a file changed. The result is an ordinary target for
-any compiler: GCC, Clang, Visual C++.
+The translation is part of the build, and only happens for files that changed or
+include a header that did. It works with any generator and compiler: GCC, Clang,
+Visual C++. `cxxe_add_executable` and `cxxe_add_library` create the target and
+enable it at once. To convert an existing project, see
+[Migrating a C++ project](migration.md).
 
 The compiler is the `cxxe` target when `Compiler/` is part of the build, then
 `CXXE_EXECUTABLE`, then the one next to the module or in the `PATH`. To download
