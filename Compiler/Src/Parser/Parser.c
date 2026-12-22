@@ -159,6 +159,8 @@ static size_t parse_item(Parser *p, size_t i, size_t b, int64_t parent, ClassSco
         NodeKind k = str_eq(pt(p, i + 1), "namespace") ? N_USING_DIRECTIVE : N_USING_DECL;
         return parse_named_statement(p, k, i, b, parent);
     }
+    if (str_eq(t, "typedef") && (str_eq(pt(p, i + 1), "struct") || str_eq(pt(p, i + 1), "class") || str_eq(pt(p, i + 1), "union")) &&
+        (e = parse_class(p, i + 1, b, parent, cls)) != TOK_NONE) return e;
     if (str_eq(t, "typedef")) return parse_named_statement(p, N_TYPEDEF, i, b, parent);
     if (str_eq(t, "concept")) return parse_named_statement(p, N_CONCEPT, i, b, parent);
     if (str_eq(t, "friend")) {

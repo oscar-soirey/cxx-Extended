@@ -126,6 +126,25 @@ static size_t parse_trailing_declarators(Parser *p, size_t close, size_t b, int6
     return end;
 }
 
+/* `typedef struct Tag { ... } Name, *Pointer;`: the names after the `}` are
+   aliases of the class. */
+static size_t parse_typedef_names(Parser *p, size_t close, size_t b, int64_t parent, const char *type) {
+    size_t end = find_stmt_end(p, close + 1, b + 1), next = close + 1, s, e;
+    if (close + 1 > b || !str_eq(pt(p, end), ";")) return close;
+    while (end > close + 1 && tok_next_item(&p->ir->tokens, &next, end - 1, 0, &s, &e)) {
+        int64_t n;
+        size_t name = s;
+        while (name < e && !is_identifier(p, name)) name++;
+        if (!is_identifier(p, name) || str_eq(pt(p, name), type)) continue;
+        n = ir_add_node(p->ir, N_TYPEDEF, s, e, parent);
+        node_set_name(p->ir, n, pt(p, name));
+        node_set_qualified_scope(p, n, pt(p, name));
+        node_set_type(p->ir, n, type);
+        ir_add_child(p->ir, parent, n);
+    }
+    return end;
+}
+
 /* class, struct or union: records the bases, then parses the members with
    parse_items. Returns TOK_NONE when `struct X` is only a type in a
    declaration. */
@@ -133,6 +152,7 @@ size_t parse_class(Parser *p, size_t a, size_t b, int64_t parent, const ClassSco
     const TokenVec *tv = &p->ir->tokens;
     NodeKind kind = str_eq(pt(p, a), "class") ? N_CLASS : str_eq(pt(p, a), "struct") ? N_STRUCT : N_UNION;
     size_t i, name_i = TOK_NONE, brace = TOK_NONE, base_colon = TOK_NONE, close, end;
+    int is_typedef = a > 0 && str_eq(pt(p, a - 1), "typedef");
     ClassScope scope;
     int64_t n;
     for (i = a + 1; i <= b; ++i) {
@@ -164,6 +184,7 @@ size_t parse_class(Parser *p, size_t a, size_t b, int64_t parent, const ClassSco
         return i;
     }
     close = find_matching(p, brace, b + 1);
+    if (is_typedef && name_i == TOK_NONE && close < b && is_identifier(p, close + 1)) name_i = close + 1; /* typedef struct { ... } Name; */
     n = ir_add_node(p->ir, kind, a, close, parent);
     scope.node = n;
     scope.access = kind == N_CLASS ? NF_ACCESS_PRIVATE : NF_ACCESS_PUBLIC;
@@ -182,6 +203,7 @@ size_t parse_class(Parser *p, size_t a, size_t b, int64_t parent, const ClassSco
     if (close > brace + 1) parse_items(p, brace + 1, close - 1, n, &scope);
     if (*scope.name) scope_pop(p);
     validate_class_properties(p->ir, n);
+    if (is_typedef) return parse_typedef_names(p, close, b, parent, scope.name);
     end = parse_trailing_declarators(p, close, b, parent, outer, scope.name);
     return end;
 }
