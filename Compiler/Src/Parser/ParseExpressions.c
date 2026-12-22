@@ -1,331 +1,361 @@
 /*
  * Parser/ParseExpressions.c
  *
- * Expression recognition: calls, named arguments, member access, properties.
+ * Recognition of CXXE constructs inside code (function bodies, initialisers,
+ * default arguments): calls with named arguments, get_member, match, defer,
+ * null safety, interpolated strings, local classes.
+ *
+ * Everything else stays untouched: the tokens are emitted verbatim. Property
+ * accesses are found later, by Sema/Properties, because they need types.
  */
 
 #include "Core/Common.h"
 #include "Parser/ParserInternal.h"
 #include "Core/Memory.h"
-#include "Core/StrBuf.h"
 #include "Ir/Ir.h"
 #include "Lexer/Token.h"
-#include "Sema/TypeLookup.h"
 
-int looks_like_assignment(Parser *p, size_t a, size_t b, size_t *op_out) {
-    int par = 0, br = 0, cur = 0;
-    size_t i;
-    for (i = a; i <= b; ++i) {
-        const char *t = pt(p, i);
-        if (str_eq(t, "(")) par++;
-        else if (str_eq(t, ")")) { if (par) par--; }
-        else if (str_eq(t, "[")) br++;
-        else if (str_eq(t, "]")) { if (br) br--; }
-        else if (str_eq(t, "{")) cur++;
-        else if (str_eq(t, "}")) { if (cur) cur--; }
-        else if ((par | br | cur) == 0 &&
-                 (str_eq(t, "=") || str_eq(t, "+=") || str_eq(t, "-=") || str_eq(t, "*=") ||
-                  str_eq(t, "/=") || str_eq(t, "%=") || str_eq(t, "&=") || str_eq(t, "|=") ||
-                  str_eq(t, "^=") || str_eq(t, "<<=") || str_eq(t, ">>="))) {
-            if (op_out) *op_out = i;
-            return 1;
-        }
-    }
-    return 0;
-}
-
-size_t find_top_call_paren(Parser *p, size_t a, size_t b) {
-    int angle = 0, bracket = 0;
-    size_t i;
-    for (i = a; i <= b; ++i) {
-        const char *t = pt(p, i);
-        if (str_eq(t, "<")) angle++;
-        else if (str_eq(t, ">") && angle) angle--;
-        else if (str_eq(t, "[")) bracket++;
-        else if (str_eq(t, "]") && bracket) bracket--;
-        else if (str_eq(t, "(") && angle == 0 && bracket == 0) return i;
-    }
-    return SIZE_MAX;
-}
-
-static int find_top_level_token(Parser *p, size_t a, size_t b, const char *want, size_t *out) {
-    int par = 0, br = 0, cur = 0, angle = 0;
-    size_t i;
-    if (a > b) return 0;
-    for (i = a; i <= b; ++i) {
-        const char *t = pt(p, i);
-        if (str_eq(t, "(") ) par++;
-        else if (str_eq(t, ")")) { if (par) par--; }
-        else if (str_eq(t, "[")) br++;
-        else if (str_eq(t, "]")) { if (br) br--; }
-        else if (str_eq(t, "{")) cur++;
-        else if (str_eq(t, "}")) { if (cur) cur--; }
-        else if (str_eq(t, "<")) angle++;
-        else if (str_eq(t, ">") && angle) angle--;
-        else if (par == 0 && br == 0 && cur == 0 && angle == 0 && str_eq(t, want)) {
-            if (out) *out = i;
-            return 1;
-        }
-    }
-    return 0;
-}
-
-static int call_arg_is_named(Parser *p, size_t a, size_t b, size_t *eq_out) {
-    size_t eq;
-    if (a > b || !is_identifier(p, a)) return 0;
-    if (find_top_level_token(p, a, b, "=", &eq)) {
-        if (eq == a || eq != a + 1) return 0;
-        if (eq_out) *eq_out = eq;
+/* `match`, `defer`... are ordinary identifiers unless they start a statement
+   (or, for match, an operand). */
+static int at_statement_start(const TokenVec *tv, size_t i) {
+    static const char *const before[] = { ";", "{", "}", "else", "do", ")", NULL };
+    if (i == 0 || tok_is_any(tv, i - 1, before) || tv->v[i - 1].kind == TK_PP) return 1;
+    if (tok_is(tv, i - 1, ":")) { /* after a label or a case, not in `a ? b : c` */
+        size_t j = i - 1;
+        while (j > 0 && !tok_is(tv, j, ";") && !tok_is(tv, j, "{") && !tok_is(tv, j, "}")) if (tok_is(tv, j--, "?")) return 0;
         return 1;
     }
     return 0;
 }
 
-static void parse_call_arguments(Parser *p, int64_t call, size_t a, size_t b) {
-    size_t i = a, start = a;
-    int par = 0, br = 0, cur = 0, angle = 0;
-    while (i <= b) {
-        const char *t = pt(p, i);
-        if (str_eq(t, "(")) par++;
-        else if (str_eq(t, ")")) { if (par) par--; }
-        else if (str_eq(t, "[")) br++;
-        else if (str_eq(t, "]")) { if (br) br--; }
-        else if (str_eq(t, "{")) cur++;
-        else if (str_eq(t, "}")) { if (cur) cur--; }
-        else if (str_eq(t, "<")) angle++;
-        else if (str_eq(t, ">") && angle) angle--;
+static int at_operand_start(const TokenVec *tv, size_t i) {
+    static const char *const before[] = { "=", "return", "(", ",", "<<", "+", "co_return", "co_yield", "[", "?", ":", "=>", NULL };
+    return at_statement_start(tv, i) || tok_is_any(tv, i - 1, before);
+}
 
-        if ((str_eq(t, ",") && par == 0 && br == 0 && cur == 0 && angle == 0) || i == b) {
-            size_t e = (i == b ? i : i - 1);
-            if (start <= e) {
-                size_t eq = SIZE_MAX;
-                int named = call_arg_is_named(p, start, e, &eq);
-                int64_t an = ir_add_node(p->ir, named ? N_NAMED_ARG : N_CALL_ARG, start, e, call);
-                p->ir->nodes[an].aux = UINT64_MAX;
-                if (named) {
-                    node_set_name(p->ir, an, pt(p, start));
-                    node_set_qualified(p->ir, an, pt(p, start));
-                    {
-                        char *av = token_range_text(p, eq + 1, e);
-                        Str clean;
-                        str_init(&clean);
-                        str_put(&clean, av);
-                        str_trim_ascii(&clean);
-                        node_set_value(p->ir, an, clean.data ? clean.data : "");
-                        str_free(&clean);
-                        free(av);
-                    }
-                } else {
-                    node_set_value_range(p, an, start, e);
-                }
-                ir_add_child(p->ir, call, an);
-                /* Arguments are full expressions: nested calls (named or not),
-                   property accesses, factories... must be visible too. */
-                if (named) { if (eq + 1 <= e) add_expr_nodes(p, an, eq + 1, e); }
-                else add_expr_nodes(p, an, start, e);
-            }
-            start = i + 1;
+/* ------------------------------------------------------------------------- */
+/* Calls                                                                      */
+/* ------------------------------------------------------------------------- */
+
+static void parse_call_arguments(Parser *p, int64_t call, size_t a, size_t b) {
+    const TokenVec *tv = &p->ir->tokens;
+    size_t next = a, s, e;
+    while (tok_next_item(tv, &next, b, 1, &s, &e)) {
+        int named = tok_is_ident(tv, s) && tok_is(tv, s + 1, "=") && s + 2 <= e;
+        int64_t an = ir_add_node(p->ir, named ? N_NAMED_ARG : N_CALL_ARG, s, e, call);
+        p->ir->nodes[an].aux = UINT64_MAX;
+        if (named) {
+            node_set_name(p->ir, an, pt(p, s));
+            node_set_qualified(p->ir, an, pt(p, s));
+            node_set_value_range(p, an, s + 2, e);
         }
-        i++;
+        ir_add_child(p->ir, call, an);
+        add_expr_nodes(p, an, named ? s + 2 : s, e);
     }
 }
 
-static int find_property_for_parser_member(Parser *p, size_t sep_tok, const char *member, int64_t *out_id) {
-    const char *receiver;
-    if (!p || sep_tok == 0 || sep_tok >= p->ir->tokens.n || !member) return 0;
-    receiver = p->ir->tokens.v[sep_tok - 1].text;
-    return resolve_property_for_member_ir(p->ir, sep_tok, receiver, member, out_id);
+/* name(...), ns::f<T>(...), Type{name=value}. i is the first token of the
+   (qualified) name. Returns the closing bracket, or TOK_NONE. */
+static size_t parse_call(Parser *p, int64_t parent, size_t i, size_t b) {
+    const TokenVec *tv = &p->ir->tokens;
+    size_t last = i, open, close;
+    int64_t n;
+    char *qname, *resolved;
+    for (;;) {
+        size_t lt = tok_is(tv, last + 1, "<") ? tok_template_close(tv, last + 1, b) : TOK_NONE;
+        if (lt != TOK_NONE && tok_is(tv, lt + 1, "::") && tok_is_word(tv, lt + 2)) { last = lt + 2; continue; }
+        if (tok_is(tv, last + 1, "::") && tok_is_word(tv, last + 2) && last + 2 <= b) { last += 2; continue; }
+        open = lt != TOK_NONE ? lt + 1 : last + 1;
+        break;
+    }
+    if (open > b || (!tok_is(tv, open, "(") && !tok_is(tv, open, "{"))) return TOK_NONE;
+    close = tok_match(tv, open);
+    if (close == TOK_NONE || close > b) return TOK_NONE;
+    if (tok_is(tv, open, "{")) {
+        /* Braces only matter when they hold named arguments. */
+        size_t next = open + 1, s, e;
+        int named = 0;
+        if (close == open + 1) return TOK_NONE;
+        while (tok_next_item(tv, &next, close - 1, 1, &s, &e)) if (tok_is_ident(tv, s) && tok_is(tv, s + 1, "=")) named = 1;
+        if (!named || (i > 0 && (tok_is(tv, i - 1, "enum") || tok_is(tv, i - 1, "class") || tok_is(tv, i - 1, "struct")))) return TOK_NONE;
+        /* `if (x) name{...}` is fine but a block such as `else {` is not a call. */
+        for (next = open + 1; next < close; ++next) if (tok_is(tv, next, ";")) return TOK_NONE;
+    }
+    n = ir_add_node(p->ir, N_FUNC_CALL, i, close, parent);
+    qname = join_qualified(p, i, last);
+    resolved = scope_qualified(p, qname);
+    node_set_name(p->ir, n, pt(p, last));
+    node_set_qualified(p->ir, n, qname);
+    node_set_resolved(p->ir, n, resolved);
+    p->ir->nodes[n].tok_a = open;
+    p->ir->nodes[n].tok_b = close;
+    ir_add_child(p->ir, parent, n);
+    if (str_eq(qname, "stde::factory_find") && i > 0 && tok_is(tv, i - 1, "new") && tok_is(tv, close + 1, "(") && tok_is(tv, close + 2, ")")) {
+        /* new stde::factory_find(name)() */
+        p->ir->nodes[n].first_tok = i - 1;
+        p->ir->nodes[n].last_tok = close + 2;
+    }
+    free(qname);
+    free(resolved);
+    if (close > open + 1) parse_call_arguments(p, n, open + 1, close - 1);
+    return close;
+}
+
+/* receiver.get_member(name): i is `get_member`. */
+static void parse_get_member(Parser *p, int64_t parent, size_t i, size_t a, size_t b) {
+    const TokenVec *tv = &p->ir->tokens;
+    size_t close = tok_match(tv, i + 1);
+    int64_t n;
+    if (close == TOK_NONE || close > b || close == i + 2 || i < a + 1) return;
+    n = ir_add_node(p->ir, N_GET_MEMBER, tok_is(tv, i - 1, "?->") ? i : tok_postfix_start(tv, i - 2, a), close, parent);
+    node_set_name(p->ir, n, "get_member");
+    p->ir->nodes[n].tok_a = i - 1;
+    p->ir->nodes[n].tok_b = i + 1;
+    ir_add_child(p->ir, parent, n);
+}
+
+/* ------------------------------------------------------------------------- */
+/* Statements                                                                 */
+/* ------------------------------------------------------------------------- */
+
+/* match subject [as name] { arms }. The arms are split by the emitter; their
+   code is scanned by the caller like any other code. */
+static int parse_match(Parser *p, int64_t parent, size_t i, size_t b) {
+    static const char *const not_subject[] = { "=", ".", "->", "::", ";", ")", ",", "[", "{", "?", ":", "}", "+=", "-=", "==", "!=", "++", "--", NULL };
+    const TokenVec *tv = &p->ir->tokens;
+    size_t j, brace = TOK_NONE, close, subject_last;
+    int arms = 0;
+    int64_t n;
+    if (tok_is_any(tv, i + 1, not_subject)) return 0;
+    for (j = i + 1; j <= b; ++j) {
+        if (tok_is(tv, j, "{")) { brace = j; break; }
+        if (tok_is(tv, j, "(") || tok_is(tv, j, "[")) { j = find_matching(p, j, b + 1); continue; }
+        if (tok_is(tv, j, "<")) { size_t m = tok_template_close(tv, j, b); if (m != TOK_NONE) j = m; continue; }
+        if (tok_is(tv, j, ";") || tok_is(tv, j, "}") || tok_is(tv, j, ")") || tok_is(tv, j, "=")) return 0;
+    }
+    if (brace == TOK_NONE) return 0;
+    close = tok_match(tv, brace);
+    if (close == TOK_NONE || close > b) ir_die_at(p->ir, i, "unterminated match statement");
+    /* `match x{1};` declares a variable of a type named match: a real match
+       has at least one `pattern:` or `pattern =>`. */
+    for (j = brace + 1; j < close; ++j) {
+        if (tok_is(tv, j, ":") || tok_is(tv, j, "=>")) { arms = 1; break; }
+        if (tok_is(tv, j, "?") || tok_is(tv, j, ";")) break;
+        if (tok_is(tv, j, "(") || tok_is(tv, j, "[") || tok_is(tv, j, "{")) j = find_matching(p, j, close);
+    }
+    if (!arms) {
+        if (tok_is(tv, close + 1, ";") || (i > 0 && !at_statement_start(tv, i))) return 0;
+        ir_die_at(p->ir, i, "match must contain at least one case");
+    }
+    subject_last = brace - 1;
+    n = ir_add_node(p->ir, N_MATCH_STMT, i, close, parent);
+    if (subject_last >= i + 3 && tok_is(tv, subject_last - 1, "as") && tok_is_ident(tv, subject_last)) {
+        node_set_name(p->ir, n, pt(p, subject_last));
+        subject_last -= 2;
+    } else if (subject_last == i + 1 && tok_is_ident(tv, subject_last)) node_set_name(p->ir, n, pt(p, subject_last));
+    p->ir->nodes[n].tok_a = subject_last;
+    p->ir->nodes[n].tok_b = brace;
+    p->ir->nodes[n].aux = at_statement_start(tv, i); /* 1: statement, 0: expression */
+    ir_add_child(p->ir, parent, n);
+    return 1;
+}
+
+/* defer { ... }   or   defer statement; */
+static int parse_defer(Parser *p, int64_t parent, size_t i, size_t b) {
+    static const char *const starts[] = { "delete", "*", "::", "++", "--", "this", "co_await", NULL };
+    const TokenVec *tv = &p->ir->tokens;
+    size_t first, last, end, j;
+    int64_t n;
+    if (tok_is(tv, i + 1, "{")) {
+        first = i + 1;
+        last = end = tok_match(tv, i + 1);
+        if (last == TOK_NONE || last > b) ir_die_at(p->ir, i, "unterminated defer block");
+    } else {
+        if (!tok_is_ident(tv, i + 1) && !tok_is_any(tv, i + 1, starts)) return 0;
+        first = i + 1;
+        end = find_stmt_end(p, first, b + 1);
+        if (!tok_is(tv, end, ";") || end == first) return 0;
+        last = end - 1;
+        /* `defer x;` declares a variable: a deferred statement does something. */
+        for (j = first; j <= last; ++j)
+            if (tok_is(tv, j, "(") || tok_is_assign_op(tv, j) || tok_is(tv, j, "++") || tok_is(tv, j, "--") || tok_is(tv, j, "delete")) break;
+        if (j > last) return 0;
+    }
+    n = ir_add_node(p->ir, N_DEFER_STMT, i, end, parent);
+    p->ir->nodes[n].tok_a = first;
+    p->ir->nodes[n].tok_b = last;
+    ir_add_child(p->ir, parent, n);
+    return 1;
+}
+
+/* auto name = [captures](params) {...}: remembered so that calls to `name`
+   accept named arguments. */
+static void parse_named_lambda(Parser *p, int64_t parent, size_t i, size_t b) {
+    const TokenVec *tv = &p->ir->tokens;
+    size_t intro = tok_match(tv, i), open, close;
+    int64_t n;
+    if (i < 2 || !tok_is(tv, i - 1, "=") || !tok_is_ident(tv, i - 2) || intro == TOK_NONE || intro > b) return;
+    open = intro + 1;
+    if (tok_is(tv, open, "<")) { open = tok_template_close(tv, open, b); if (open == TOK_NONE) return; open++; }
+    if (!tok_is(tv, open, "(")) return;
+    close = tok_match(tv, open);
+    if (close == TOK_NONE || close > b || close == open + 1) return;
+    n = ir_add_node(p->ir, N_LAMBDA, i, close, parent);
+    node_set_name(p->ir, n, pt(p, i - 2));
+    node_set_qualified(p->ir, n, pt(p, i - 2));
+    ir_add_child(p->ir, parent, n);
+    parse_parameters(p, n, open + 1, close - 1);
+}
+
+/* ------------------------------------------------------------------------- */
+/* Null safety: a?->b and a ?? b                                              */
+/* ------------------------------------------------------------------------- */
+
+static void parse_null_safe(Parser *p, int64_t parent, size_t i, size_t a, size_t b) {
+    const TokenVec *tv = &p->ir->tokens;
+    size_t start, end;
+    int64_t n;
+    if (i <= a || i >= b) ir_die_at(p->ir, i, "'?->' needs an object on its left and a member on its right");
+    start = tok_postfix_start(tv, i - 1, a);
+    if (start > a && tok_is(tv, start - 1, "?->")) return; /* later link of a chain */
+    end = tok_postfix_end(tv, i + 1, b);
+    n = ir_add_node(p->ir, N_NULL_SAFE, start, end, parent);
+    if (tok_is_assign_op(tv, end + 1) && end + 2 <= b) {
+        p->ir->nodes[n].last_tok = tok_expr_end(tv, end + 2, b);
+        p->ir->nodes[n].aux = 1; /* assignment: no value */
+    }
+    p->ir->nodes[n].tok_a = i;
+    ir_add_child(p->ir, parent, n);
+}
+
+/* `??` binds looser than + - * / % and tighter than <<, comparisons and
+   logical operators, so `std::cout << a ?? b` prints `a ?? b`. */
+static int binds_tighter(const TokenVec *tv, size_t i) {
+    static const char *const ops[] = { "+", "-", "*", "/", "%", ".*", "->*", NULL };
+    return tok_is_any(tv, i, ops);
+}
+
+static int is_operand_end(const TokenVec *tv, size_t i) {
+    uint32_t k = i < tv->n ? tv->v[i].kind : TK_EOF;
+    return tok_is_ident(tv, i) || k == TK_NUMBER || k == TK_STRING || k == TK_CHAR || k == TK_INTERP_END ||
+           tok_is(tv, i, ")") || tok_is(tv, i, "]") || tok_is(tv, i, "this") || tok_is(tv, i, "true") || tok_is(tv, i, "false") ||
+           tok_is(tv, i, "nullptr");
+}
+
+static int is_prefix_op(const TokenVec *tv, size_t i) {
+    static const char *const ops[] = { "*", "&", "-", "+", "!", "~", "++", "--", NULL };
+    return tok_is_any(tv, i, ops);
+}
+
+static size_t coalesce_left(const TokenVec *tv, size_t last, size_t first) {
+    size_t s = tok_postfix_start(tv, last, first);
+    for (;;) {
+        if (s >= first + 2 && tok_is(tv, s - 1, "?->")) { s = tok_postfix_start(tv, s - 2, first); continue; }
+        while (s > first && is_prefix_op(tv, s - 1) && !(s >= first + 2 && is_operand_end(tv, s - 2))) s--;
+        if (s >= first + 2 && binds_tighter(tv, s - 1) && is_operand_end(tv, s - 2)) { s = tok_postfix_start(tv, s - 2, first); continue; }
+        return s;
+    }
+}
+
+static size_t coalesce_right(const TokenVec *tv, size_t i, size_t b) {
+    if (tok_is(tv, i, "throw")) return tok_expr_end(tv, i, b);
+    for (;;) {
+        size_t e;
+        while (i < b && is_prefix_op(tv, i)) i++;
+        e = tv->v[i].kind == TK_INTERP_BEGIN ? tok_expr_end(tv, i, b) : tok_postfix_end(tv, i, b);
+        if (tok_is(tv, i, "[")) { /* lambda */
+            while (e < b && (tok_is(tv, e + 1, "{") || tok_is(tv, e + 1, "("))) e = tok_match(tv, e + 1);
+        } else if (tok_is(tv, e + 1, "{") && tok_is_ident(tv, e)) { /* T{...} */
+            size_t m = tok_match(tv, e + 1);
+            if (m != TOK_NONE && m <= b) e = m;
+        }
+        if (e + 2 <= b && (binds_tighter(tv, e + 1) || tok_is(tv, e + 1, "??"))) { i = e + 2; continue; }
+        return e;
+    }
+}
+
+static void parse_coalesce(Parser *p, int64_t parent, size_t i, size_t a, size_t b) {
+    const TokenVec *tv = &p->ir->tokens;
+    size_t left;
+    int64_t n;
+    if (i <= a || i >= b) ir_die_at(p->ir, i, "'\?\?' needs a value on each side");
+    left = coalesce_left(tv, i - 1, a);
+    if (left > a && tok_is(tv, left - 1, "??")) return; /* a ?? (b ?? c): added with the outer one */
+    n = ir_add_node(p->ir, N_COALESCE, left, coalesce_right(tv, i + 1, b), parent);
+    p->ir->nodes[n].tok_a = i;
+    ir_add_child(p->ir, parent, n);
+    /* right-associative: each further `??` covers the rest */
+    for (;;) {
+        size_t last = (size_t)p->ir->nodes[n].last_tok, j = i + 1, start = i + 1;
+        while (j <= last && !tok_is(tv, j, "??")) {
+            if (tok_is(tv, j, "(") || tok_is(tv, j, "[") || tok_is(tv, j, "{")) j = find_matching(p, j, last + 1);
+            j++;
+        }
+        if (j > last) break;
+        n = ir_add_node(p->ir, N_COALESCE, start, last, parent);
+        p->ir->nodes[n].tok_a = j;
+        ir_add_child(p->ir, parent, n);
+        i = j;
+    }
+}
+
+/* ------------------------------------------------------------------------- */
+/* Scan                                                                       */
+/* ------------------------------------------------------------------------- */
+
+static void parse_interp_string(Parser *p, int64_t parent, size_t i, size_t b) {
+    const TokenVec *tv = &p->ir->tokens;
+    size_t j;
+    int depth = 0;
+    int64_t n;
+    for (j = i; j <= b; ++j) {
+        if (tv->v[j].kind == TK_INTERP_BEGIN) depth++;
+        else if (tv->v[j].kind == TK_INTERP_END && --depth == 0) break;
+    }
+    if (j > b) ir_die_at(p->ir, i, "unterminated interpolated string");
+    n = ir_add_node(p->ir, N_INTERP_STRING, i, j, parent);
+    ir_add_child(p->ir, parent, n);
 }
 
 void add_expr_nodes(Parser *p, int64_t parent, size_t a, size_t b) {
-    IR *ir = p->ir;
+    const TokenVec *tv = &p->ir->tokens;
     size_t i;
-    if (a > b || b >= ir->tokens.n) return;
-
-    /* Assignment nodes describe one expression/statement range. This helper
-       is also called for an entire compound function body, so creating one
-       node merely because an `=` exists somewhere in that body produces a
-       span over all following statements. The emitter then sees that broad
-       native node and skips unrelated constructs. Only create the node when
-       the range contains at most one top-level statement terminator and no
-       top-level block boundary. */
-    {
-        size_t op, j;
-        int top_semis = 0, top_blocks = 0;
-        int par = 0, br = 0, cur = 0;
-        for (j = a; j <= b; ++j) {
-            const char *jt = pt(p, j);
-            if (str_eq(jt, "(")) par++;
-            else if (str_eq(jt, ")") && par) par--;
-            else if (str_eq(jt, "[")) br++;
-            else if (str_eq(jt, "]") && br) br--;
-            else if (str_eq(jt, "{")) { if (!par && !br) top_blocks++; cur++; }
-            else if (str_eq(jt, "}") && cur) { cur--; }
-            else if (str_eq(jt, ";") && !par && !br && !cur) top_semis++;
-        }
-        if (!top_blocks && top_semis <= 1 && looks_like_assignment(p, a, b, &op)) {
-            int64_t n = ir_add_node(ir, N_ASSIGN_EXPR, a, b, parent);
-            ir->nodes[n].flags = 1;
-            node_set_name(ir, n, pt(p, op));
-            node_set_value_range(p, n, a, b);
-            ir_add_child(ir, parent, n);
-        }
-    }
-
+    if (a > b || b >= tv->n) return;
     for (i = a; i <= b; ++i) {
         const char *t = pt(p, i);
-        if (str_eq(t, "match")) {
-            size_t brace = SIZE_MAX, close = SIZE_MAX, j;
-            int mpar = 0, mbr = 0, mangle = 0;
-            for (j = i + 1; j <= b; ++j) {
-                const char *mt = pt(p, j);
-                if (str_eq(mt, "(")) mpar++;
-                else if (str_eq(mt, ")") && mpar) mpar--;
-                else if (str_eq(mt, "[")) mbr++;
-                else if (str_eq(mt, "]") && mbr) mbr--;
-                else if (str_eq(mt, "<")) mangle++;
-                else if (str_eq(mt, ">") && mangle) mangle--;
-                else if (str_eq(mt, "{") && !mpar && !mbr && !mangle) { brace = j; break; }
-            }
-            if (brace != SIZE_MAX) {
-                close = find_matching(p, brace, b + 1);
-                if (close <= b) {
-                    int64_t mn = ir_add_node(ir, N_MATCH_STMT, i, close, parent);
-                    node_set_value_range(p, mn, i, close);
-                    ir->nodes[mn].aux = brace;
-                    ir_add_child(ir, parent, mn);
-                    i = close;
-                    continue;
-                }
-            }
-            ir_die_at(ir, i, "invalid match statement");
-        } else if (str_eq(t, "this")) {
-            int64_t n = ir_add_node(ir, N_THIS_EXPR, i, i, parent);
-            node_set_name(ir, n, "this");
-            ir_add_child(ir, parent, n);
-        } else if (pk(p, i) == TK_NUMBER || pk(p, i) == TK_STRING || pk(p, i) == TK_CHAR || str_eq(t, "true") || str_eq(t, "false") || str_eq(t, "nullptr")) {
-            int64_t n = ir_add_node(ir, N_LITERAL, i, i, parent);
-            node_set_value(ir, n, t);
-            ir_add_child(ir, parent, n);
-        } else if ((str_eq(t, ".") || str_eq(t, "->")) && i + 1 <= b && pk(p, i + 1) == TK_IDENTIFIER) {
-            int64_t prop = -1;
-            if (i > a && find_property_for_parser_member(p, i, pt(p, i + 1), &prop)) {
-                int64_t n = ir_add_node(ir, N_PROPERTY_ACCESS, i - 1, i + 1, parent);
-                node_set_name(ir, n, pt(p, i + 1));
-                node_set_qualified(ir, n, ir->nodes[prop].qualified);
-                ir->nodes[n].aux = (uint64_t)prop;
-                node_set_value_range(p, n, i - 1, i + 1);
-                ir_add_child(ir, parent, n);
-                /* Postfix property mutation is a distinct expression. Keep the
-                   full `receiver.member++/--` span so the backend can lower it
-                   without ever producing `get_member()++`. */
-                if (i + 2 <= b && (str_eq(pt(p, i + 2), "++") || str_eq(pt(p, i + 2), "--"))) {
-                    int64_t un = ir_add_node(ir, N_UNARY_EXPR, i - 1, i + 2, parent);
-                    node_set_name(ir, un, pt(p, i + 2));
-                    node_set_value_range(p, un, i - 1, i + 2);
-                    ir->nodes[un].aux = (uint64_t)prop;
-                    ir_add_child(ir, parent, un);
-                }
-            }
-        } else if ((str_eq(t, "++") || str_eq(t, "--")) && i + 3 <= b &&
-                   is_identifier(p, i + 1) && (str_eq(pt(p, i + 2), ".") || str_eq(pt(p, i + 2), "->")) &&
-                   pk(p, i + 3) == TK_IDENTIFIER) {
-            int64_t prop = -1;
-            if (find_property_for_parser_member(p, i + 2, pt(p, i + 3), &prop)) {
-                int64_t un = ir_add_node(ir, N_UNARY_EXPR, i, i + 3, parent);
-                node_set_name(ir, un, t);
-                node_set_value_range(p, un, i, i + 3);
-                ir->nodes[un].aux = (uint64_t)prop;
-                ir_add_child(ir, parent, un);
-                i += 3;
-                continue;
-            }
-        } else if (is_identifier(p, i)) {
-            /* CXXE native member intrinsic: object.get_member("name").
-               Represent the whole intrinsic call so the backend can replace it
-               with object->name while preserving an optional outer invocation. */
-            if (i + 3 <= b && (str_eq(pt(p, i + 1), ".") || str_eq(pt(p, i + 1), "->")) &&
-                str_eq(pt(p, i + 2), "get_member") && str_eq(pt(p, i + 3), "(")) {
-                size_t close = find_matching(p, i + 3, b + 1);
-                if (close <= b) {
-                    int64_t n = ir_add_node(ir, N_FUNC_CALL, i, close, parent);
-                    node_set_name(ir, n, "get_member");
-                    node_set_qualified(ir, n, "get_member");
-                    node_set_value_range(p, n, i, close);
-                    if (i + 4 <= close - 1) parse_call_arguments(p, n, i + 4, close - 1);
-                    ir_add_child(ir, parent, n);
-                    i = close;
-                    continue;
-                }
-            }
-            size_t j = i;
-            /* qualified identifier a :: b :: c */
-            while (j + 2 <= b && str_eq(pt(p, j + 1), "::") && is_word_tok(p, j + 2)) j += 2;
-            if (j + 1 <= b && (str_eq(pt(p, j + 1), "(") || str_eq(pt(p, j + 1), "<"))) {
-                size_t open = SIZE_MAX;
-                if (str_eq(pt(p, j + 1), "(")) open = j + 1;
-                else if (str_eq(pt(p, j + 1), "<")) {
-                    size_t q = find_matching(p, j + 1, b + 1);
-                    if (q + 1 <= b && str_eq(pt(p, q + 1), "(")) open = q + 1;
-                }
-                if (open != SIZE_MAX) {
-                    size_t close = find_matching(p, open, b + 1);
-                    if (close <= b) {
-                        int64_t n = ir_add_node(ir, N_FUNC_CALL, i, close, parent);
-                        char *qname = join_qualified(p, i, j);
-                        char *resolved = scope_qualified(p, qname);
-                        node_set_name(ir, n, pt(p, j));
-                        node_set_qualified(ir, n, qname);
-                        node_set_resolved(ir, n, resolved);
-                        node_set_value_range(p, n, i, close);
-                        if (open + 1 <= close - 1) parse_call_arguments(p, n, open + 1, close - 1);
-                        ir_add_child(ir, parent, n);
-                        free(qname);
-                        free(resolved);
-                        i = close;
-                        continue;
-                    }
-                }
-            }
-            {
-                int64_t n = ir_add_node(ir, N_VAR_REF, i, j, parent);
-                char *qname = join_qualified(p, i, j);
-                node_set_name(ir, n, pt(p, j));
-                node_set_qualified(ir, n, qname);
-                node_set_resolved_owned_scope(p, n, qname);
-                ir_add_child(ir, parent, n);
-                free(qname);
-            }
+        uint32_t kind = pk(p, i);
+        size_t end;
+        if (kind == TK_INTERP_BEGIN) { parse_interp_string(p, parent, i, b); continue; }
+        if (kind == TK_STRING && t[0] == '$') { /* no expression: still $"..." */
+            int64_t n = ir_add_node(p->ir, N_INTERP_STRING, i, i, parent);
+            ir_add_child(p->ir, parent, n);
+            continue;
         }
-
-        if (str_eq(t, ".") || str_eq(t, "->") || str_eq(t, "::")) {
-            if (i + 1 <= b && (is_word_tok(p, i + 1) || str_eq(pt(p, i + 1), "operator"))) {
-                int64_t n = ir_add_node(ir, N_MEMBER_ACCESS, i, i + 1, parent);
-                node_set_name(ir, n, pt(p, i + 1));
-                node_set_value(ir, n, t);
-                ir_add_child(ir, parent, n);
-            }
+        if (kind == TK_PUNCT) {
+            if (!strcmp(t, "?->")) parse_null_safe(p, parent, i, a, b);
+            else if (!strcmp(t, "??")) parse_coalesce(p, parent, i, a, b);
+            else if (!strcmp(t, "[")) parse_named_lambda(p, parent, i, b);
+            else if (!strcmp(t, "@")) ir_die_at(p->ir, i, "decorators cannot be used inside an expression or a function body");
+            continue;
         }
-
-        if (str_eq(t, "[") && i > a) {
-            size_t close = find_matching(p, i, b + 1);
-            if (close <= b) {
-                int64_t n = ir_add_node(ir, N_INDEX_EXPR, i, close, parent);
-                node_set_value_range(p, n, i, close);
-                ir_add_child(ir, parent, n);
-                if (i + 1 <= close - 1) add_expr_nodes(p, n, i + 1, close - 1);
-                i = close;
-            }
+        if (kind != TK_IDENTIFIER) continue;
+        if (!strcmp(t, "match") && at_operand_start(tv, i) && parse_match(p, parent, i, b)) continue;
+        if (!strcmp(t, "defer") && at_statement_start(tv, i) && parse_defer(p, parent, i, b)) continue;
+        if ((!strcmp(t, "struct") || !strcmp(t, "class") || !strcmp(t, "union")) && at_statement_start(tv, i)) {
+            end = parse_class(p, i, b, parent, NULL);
+            if (end != TOK_NONE) i = end;
+            continue;
         }
-
-        if (str_eq(t, "new")) {
-            int64_t n = ir_add_node(ir, N_NEW_EXPR, i, b, parent);
-            node_set_value_range(p, n, i, b);
-            ir_add_child(ir, parent, n);
-        } else if (str_eq(t, "delete")) {
-            int64_t n = ir_add_node(ir, N_DELETE_EXPR, i, b, parent);
-            node_set_value_range(p, n, i, b);
-            ir_add_child(ir, parent, n);
+        if (!strcmp(t, "enum") && at_statement_start(tv, i)) {
+            end = parse_enum(p, i, b, parent, NULL);
+            if (end != TOK_NONE) i = end;
+            continue;
         }
+        if (!strcmp(t, "get_member") && i > a && (tok_is(tv, i - 1, ".") || tok_is(tv, i - 1, "->") || tok_is(tv, i - 1, "?->")) &&
+            tok_is(tv, i + 1, "(")) { parse_get_member(p, parent, i, a, b); continue; }
+        if (!tok_is_ident(tv, i)) continue;
+        if (i > a && tok_is(tv, i - 1, "::") && i >= a + 2 && tok_is_ident(tv, i - 2)) continue; /* inside a qualified name */
+        end = parse_call(p, parent, i, b);
+        if (end != TOK_NONE) i = end;
     }
 }
