@@ -14,6 +14,8 @@
 #include "Core/StrBuf.h"
 #include "Driver/Pipeline.h"
 #include "Frontend/IncludeResolver.h"
+#include "Lexer/Lexer.h"
+#include "Parser/Parser.h"
 #include "Runtime/Runtime.h"
 
 #ifdef _WIN32
@@ -83,32 +85,101 @@ static char *format_path(const char *fmt, ...) {
     return r;
 }
 
-/* Translates source into output, then the .hppe headers it includes into the
-   same tree: `#include "a/b.hppe"` in work/x.cpp becomes work/a/b.hpp. */
-static void translate_tree(const char *source, const char *output, const char *work, const BuildOptions *o, PathList *done) {
+/* Every translated header, and where it was written. */
+typedef struct {
+    PathList headers, outputs;
+    PathList neighbours; /* directories of the originals, for the plain headers next to them */
+    PathList scanned; /* plain C++ files whose includes were followed */
+    PathList *files;  /* everything written */
+    const char *work;
+    const BuildOptions *options;
+} Translation;
+
+static void translate_includes(Translation *t, const IR *ir, const char *source, const char *output);
+
+static void ignore_diagnostic(void *ctx, int severity, const char *path, unsigned line, unsigned column, const char *message) {
+    (void)ctx; (void)severity; (void)path; (void)line; (void)column; (void)message;
+}
+
+/* A C++ file that is not translated may include headers that are. */
+static void scan_plain_file(Translation *t, const char *path) {
     IR ir;
-    size_t i;
+    jmp_buf jump;
+    path_list_add(&t->scanned, path);
+    ir_init(&ir);
+    ir.path = xstrdup0(path);
+    ir.source = read_bytes(path, &ir.source_size);
+    lex_cpp(ir.source, ir.source_size, &ir.tokens);
+    /* code that cxxe cannot read is left to the C++ compiler */
+    g_cxxe_diag_hook = ignore_diagnostic;
+    g_cxxe_fatal_jmp = &jump;
+    if (setjmp(jump) == 0) parse_source(&ir);
+    g_cxxe_fatal_jmp = NULL;
+    g_cxxe_diag_hook = NULL;
+    translate_includes(t, &ir, path, NULL);
+    ir_free(&ir);
+}
+
+static void write_translation(Translation *t, const char *source, const char *output) {
+    IR ir;
     char *dir = path_dirname0(output);
-    if (path_list_has(done, output)) { free(dir); return; }
     if (!make_directories(dir)) die("cannot create directory '%s': %s", dir, strerror(errno));
-    path_list_add(done, output);
-    build_ir_from_cpp(&ir, source, o->include_dirs, o->include_dir_n);
+    free(dir);
+    path_list_add(t->files, output);
+    build_ir_from_cpp(&ir, source, t->options->include_dirs, t->options->include_dir_n);
     emit_exact(&ir, output);
-    for (i = 0; i < ir.node_count; ++i) {
-        const IRNode *n = &ir.nodes[i];
-        char *header, *joined, *target;
-        if (n->kind != N_INCLUDE || !n->name || !has_extension(n->name, ".hppe")) continue;
-        header = cxxe_resolve_include(source, n->value, o->include_dirs, o->include_dir_n);
+    dir = path_dirname0(source);
+    if (!path_list_has(&t->neighbours, dir)) path_list_add(&t->neighbours, dir);
+    free(dir);
+    translate_includes(t, &ir, source, output);
+    ir_free(&ir);
+}
+
+static void add_header(Translation *t, const char *header, const char *output) {
+    size_t i;
+    if (path_list_has(t->files, output)) return;
+    for (i = 0; i < t->headers.n && strcmp(t->headers.v[i], header); ++i) {}
+    if (i < t->headers.n) {
+        /* included from two places: a second copy would escape #pragma once */
+        char *first = absolute_path0(t->outputs.v[i]), *dir = path_dirname0(output), *text = format_path("#include \"%s\"\n", first);
+        if (!make_directories(dir)) die("cannot create directory '%s': %s", dir, strerror(errno));
+        write_bytes(output, text, strlen(text));
+        path_list_add(t->files, output);
+        free(text);
+        free(dir);
+        free(first);
+        return;
+    }
+    path_list_add(&t->headers, header);
+    path_list_add(&t->outputs, output);
+    write_translation(t, header, output);
+}
+
+/* Translates the C++Extended headers included by `source`, directly or through
+   plain headers. They are written where the C++ compiler looks for them: next
+   to the file generated from `source`, or in the work directory, which is in
+   its include path, when `source` is compiled as it is (output NULL). */
+static void translate_includes(Translation *t, const IR *ir, const char *source, const char *output) {
+    size_t i;
+    char *dir = output ? path_dirname0(output) : NULL;
+    for (i = 0; i < ir->node_count; ++i) {
+        const IRNode *n = &ir->nodes[i];
+        char *header, *name;
+        if (n->kind != N_INCLUDE || !n->name || !n->value || (n->flags & NF_EXTERNAL_DECL)) continue;
+        header = cxxe_resolve_include(source, n->value, t->options->include_dirs, t->options->include_dir_n);
         if (!header) continue;
-        joined = path_join0(strchr(n->value, '<') ? work : dir, n->name);
-        joined[strlen(joined) - 1] = 0; /* .hppe -> .hpp */
-        target = normalize_path0(joined);
-        translate_tree(header, target, work, o, done);
-        free(target);
-        free(joined);
+        name = generated_name0(header);
+        if (name) {
+            char *spelled = generated_name0(n->name);
+            char *joined = path_join0(dir && !strchr(n->value, '<') ? dir : t->work, spelled ? spelled : n->name), *target = normalize_path0(joined);
+            add_header(t, header, target);
+            free(target);
+            free(joined);
+            free(spelled);
+            free(name);
+        } else if (!path_list_has(&t->scanned, header)) scan_plain_file(t, header);
         free(header);
     }
-    ir_free(&ir);
     free(dir);
 }
 
@@ -170,7 +241,12 @@ static int build_program(const BuildPlan *plan, const BuildOptions *o, PathList 
     int result;
     const char *cxx = cpp_compiler();
     char *path;
+    Translation t;
     if (!cxxe_runtime_export(plan->work)) return 1;
+    memset(&t, 0, sizeof(t));
+    t.files = done;
+    t.work = plan->work;
+    t.options = o;
     str_init(&cmd);
     /* $CXX may hold a command with arguments (ccache g++). */
     str_put(&cmd, cxx);
@@ -190,20 +266,25 @@ static int build_program(const BuildPlan *plan, const BuildOptions *o, PathList 
     }
     for (i = 0; i < plan->source_n; ++i) {
         const char *source = plan->sources[i];
-        char *dir;
-        if (!has_extension(source, ".cppe")) { put_argument(&cmd, source); continue; }
+        if (!has_extension(source, ".cppe")) {
+            put_argument(&cmd, source);
+            if (has_extension(source, ".cpp") || has_extension(source, ".cc") || has_extension(source, ".cxx")) scan_plain_file(&t, source);
+            continue;
+        }
         /* the index keeps a/x.cppe and b/x.cppe apart */
         path = format_path("%s/%zu/%.*scpp", plan->work, i, (int)(strlen(base_name(source)) - 4), base_name(source));
-        translate_tree(source, path, plan->work, o, done);
+        write_translation(&t, source, path);
         put_argument(&cmd, path);
         free(path);
-        /* plain headers next to the source */
-        dir = path_dirname0(source);
-        path = format_path("-I%s", dir);
-        put_argument(&cmd, path);
-        free(path);
-        free(dir);
     }
+    for (i = 0; i < t.neighbours.n; ++i) { /* unlike -I, does not hide the standard headers */
+        put_argument(&cmd, "-iquote");
+        put_argument(&cmd, t.neighbours.v[i]);
+    }
+    path_list_free(&t.neighbours);
+    path_list_free(&t.headers);
+    path_list_free(&t.outputs);
+    path_list_free(&t.scanned);
     put_argument(&cmd, "-o");
     put_argument(&cmd, plan->program);
     for (i = 0; i < plan->extra_n; ++i) put_argument(&cmd, plan->extra[i]);
