@@ -85,6 +85,7 @@ void infer_decl_name_type(Parser *p, size_t a, size_t b, int64_t n) {
     if (eq != TOK_NONE) p->ir->nodes[n].flags |= NF_HAS_INITIALIZER;
 }
 
+/* One N_PARAM_DECL per parameter, with its name, type and default value. */
 void parse_parameters(Parser *p, int64_t fn, size_t a, size_t b) {
     const TokenVec *tv = &p->ir->tokens;
     size_t next = a, s, e;
@@ -131,6 +132,8 @@ static size_t find_param_paren(Parser *p, size_t a, size_t b) {
     return TOK_NONE;
 }
 
+/* Reads what follows the parameters: const, noexcept, -> type, `: a(1)`, =
+   default... Returns 0 when it cannot be a function. */
 int function_shape(Parser *p, size_t close_paren, size_t b, FunctionShape *out) {
     static const char *const qualifiers[] = { "const", "volatile", "&", "&&", "override", "final", "mutable", "try", "constexpr", "consteval", "static", NULL };
     const TokenVec *tv = &p->ir->tokens;
@@ -227,6 +230,9 @@ static int params_are_arguments(Parser *p, size_t open, size_t close) {
     return 0;
 }
 
+/* Tries to read a function at a. The name in front of the `(` tells a
+   constructor, destructor, operator or method from a function. Returns its
+   last token, or TOK_NONE. */
 size_t parse_function(Parser *p, size_t a, size_t b, int64_t parent, const ClassScope *cls) {
     const TokenVec *tv = &p->ir->tokens;
     size_t open = find_param_paren(p, a, b), close, name_i, name_first;
@@ -313,6 +319,7 @@ size_t parse_function(Parser *p, size_t a, size_t b, int64_t parent, const Class
 /* Variables and attributes                                                   */
 /* ------------------------------------------------------------------------- */
 
+/* T a = 1, *b, c[3]; gives one node per variable. */
 void parse_variable(Parser *p, size_t a, size_t end, int64_t parent, const ClassScope *cls) {
     const TokenVec *tv = &p->ir->tokens;
     size_t last = str_eq(pt(p, end), ";") && end > a ? end - 1 : end, next = a, s, e;
