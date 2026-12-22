@@ -493,6 +493,26 @@ static int parameter_is_reference(const Walk *w, const char *name, size_t index,
     return found;
 }
 
+/* A task uses the variables of its block, or the object of its call, until it
+   is over. Nothing may change them meanwhile: the loan is on what is inside. */
+static void lend_task(const Walk *w, size_t a, size_t b, LoanList *out) {
+    const TokenVec *tv = w->tv;
+    size_t i, last = b;
+    int block = tok_is(tv, a, "{") || (tok_is(tv, a, "[") && tok_match(tv, a) != TOK_NONE && tok_is(tv, tok_match(tv, a) + 1, "{"));
+    if (!block) { /* the arguments are copied */
+        if (!tok_is(tv, b, ")") || tok_match(tv, b) <= a) return;
+        last = tok_match(tv, b) - 1;
+    }
+    for (i = a; i <= last; ++i) {
+        Place p;
+        if (var_at(w, i) == TOK_NONE) continue;
+        p = read_place(w, i, i);
+        str_put(&p.path, "[]");
+        lend_place(w, &p, a, out);
+        str_free(&p.path);
+    }
+}
+
 /* What the value of a..b refers to, when it is kept in a variable of the given
    kind. `deduced`: the variable is declared with auto. */
 static void lend(const Walk *w, size_t a, size_t b, VarKind kind, int deduced, LoanList *out) {
@@ -512,6 +532,7 @@ static void lend(const Walk *w, size_t a, size_t b, VarKind kind, int deduced, L
         }
         if (m != TOK_NONE && m > i) i = m;
     }
+    if (tok_is(tv, a, "spawn") && a < b) { lend_task(w, a + 1, b, out); return; }
     if (is_lambda(tv, a)) { lend_captures(w, a, b, out); return; }
     if (tok_is(tv, a, "&")) {
         Place p = read_place(w, a + 1, b);
@@ -812,7 +833,7 @@ static int walk_declaration(Walk *w, size_t a, size_t b) {
         VarKind kind = l->reference ? REFERENCE : l->pointer ? POINTER : names_view(tv, l->type_a, l->type_b) ? VIEW : VALUE;
         size_t i, var;
         for (i = l->type_a; i <= l->type_b; ++i) if (tok_is(tv, i, "static") || tok_is(tv, i, "thread_local")) is_static = 1;
-        if (automatic && has_init && kind == VALUE) kind = is_lambda(tv, l->init_a) ? CLOSURE : tok_is(tv, l->init_a, "&") ? POINTER : VALUE;
+        if (automatic && has_init && kind == VALUE) kind = is_lambda(tv, l->init_a) || (tok_is(tv, l->init_a, "spawn") && l->init_a < l->init_b) ? CLOSURE : tok_is(tv, l->init_a, "&") ? POINTER : VALUE;
         if (has_init && !(l->binding && k)) walk_expression(w, l->init_a, l->init_b);
         if (has_init) {
             int deduced = automatic && kind == VALUE;
@@ -1111,6 +1132,18 @@ static size_t walk_statement(Walk *w, size_t i, size_t last) {
     if (i > last || tok_is(tv, i, ";") || tv->v[i].kind == TK_PP) return i;
     if (tok_is(tv, i, "unsafe") && tok_is(tv, i + 1, "{")) return tok_match(tv, i + 1);
     if (tok_is(tv, i, "safe") && tok_is(tv, i + 1, "{")) i++;
+    /* parallel for, parallel { }, lock (m) { }: the same as without the word */
+    if (tok_is(tv, i, "parallel") && (tok_is(tv, i + 1, "for") || tok_is(tv, i + 1, "{"))) i++;
+    if (tok_is(tv, i, "lock") && tok_is(tv, i + 1, "(") && tok_match(tv, i + 1) != TOK_NONE && tok_is(tv, tok_match(tv, i + 1) + 1, "{")) i = tok_match(tv, i + 1) + 1;
+    if (tok_is(tv, i, "spawn")) { /* a block needs no `;` */
+        size_t block = tok_is(tv, i + 1, "[") ? tok_match(tv, i + 1) + 1 : i + 1;
+        if (tok_is(tv, block, "{")) {
+            end = tok_match(tv, block);
+            if (end > block + 1) walk_statements(w, block + 1, end - 1);
+            w->now.dead = 0; /* a return in the block ends the task only */
+            return end;
+        }
+    }
     if (tok_is(tv, i, "{")) {
         end = tok_match(tv, i);
         if (end == TOK_NONE || end > last) return last;
