@@ -1,6 +1,6 @@
 ---
 name: cxx-extended
-description: Write, read, fix and build C++Extended (cxxe) code - .cppe and .hppe files with named arguments, properties, decorators, defer, match, dynamic, ?->, ??, $"strings", reflection and the stde library. Use whenever a project contains .cppe/.hppe files or CXXE.cmake, or the user mentions C++Extended, cxxe or stde.
+description: Write, read, fix and build C++Extended (cxxe) code - .cppe and .hppe files with named arguments, properties, decorators, defer, match, dynamic, ?->, ??, $"strings", safe code, spawn/parallel tasks, reflection and the stde library. Also covers migrating C++ projects to it. Use whenever a project contains .cppe/.hppe files or CXXE.cmake, or the user mentions C++Extended, cxxe or stde.
 ---
 
 # C++Extended
@@ -9,7 +9,7 @@ C++Extended is C++ plus the constructs below. `cxxe` translates `.cppe` to
 standard C++17, then a normal C++ compiler builds it. **Any valid C++ is valid
 C++Extended**: write normal modern C++, and use these constructs where they make
 it shorter. Do not invent others: what is not listed here does not exist (no
-`signal`, `async`, `fn`, `let`, `import`, optional types `T?`…).
+`signal`, `async`, `await`, `fn`, `let`, `import`, optional types `T?`…).
 
 ## Workflow
 
@@ -27,8 +27,12 @@ cxxe translate file.cppe -       # show the generated C++
   `git clone https://github.com/oscar-soirey/cxx-Extended`, then
   `cmake -S Compiler -B build && cmake --build build` (gives `build/cxxe`; keep
   `build/stde` next to it).
-- CMake: `include(CXXE)`, then `cxxe_add_executable(app src/main.cppe INCLUDE_DIRS include)`
-  and `cxxe_add_library(lib STATIC …)`. They accept `.cppe`, `.hppe`, `.cpp`.
+- CMake: `include(CXXE)`, then `cxxe_enable(target)` after an ordinary
+  `add_executable`/`add_library` that lists `.cppe` files.
+- Existing C++: `cxxe migrate src/a.cpp` renames a file to `.cppe` after checking that
+  it keeps its meaning, and updates `CMakeLists.txt`. Move one file at a time and
+  build in between. Includes never change: `#include "x.hpp"` finds `x.hppe`
+  (`x.h` finds `x.he`).
 - Never edit generated `.cpp`/`.hpp` files or `cxxe_runtime.*`.
 
 Files: `.cppe` for sources, `.hppe` for headers that use these constructs,
@@ -153,6 +157,7 @@ int main() {
   loop.
 - Types: on `dynamic`, `std::any`, `std::variant`, and references or pointers to
   polymorphic classes (`Circle:` performs the cast).
+- `case 1: case 2:` is an error: write `case 1, 2:`.
 - Statement form uses `:`, expression form uses `=>`. Do not mix them.
 - An expression without `default` throws `std::runtime_error` when nothing
   matches.
@@ -178,6 +183,52 @@ int main() {
 Raw and smart pointers. Without `??`, a null gives the default value of the
 member type. `??` binds less tightly than `+` (`a ?? b + 1` is `a ?? (b + 1)`):
 use parentheses. `x ?? throw std::runtime_error("…")` is allowed.
+
+### Safe code
+
+For the parts where memory errors matter (parsers, input, shared data):
+
+```cpp
+safe int read(const std::vector<int>& v, int i) { return v[i]; }   // index checked, throws stde::SafetyError
+safe class Buffer { std::vector<int> data; int count; public: int size() const { return count; } };
+void f(std::vector<int>& v) { safe { v[0] = 1; unsafe { v.data()[1] = 2; } } }
+int main() { std::vector<int> v(2); f(v); return read(v, 0) + v[1] - 3 + Buffer().size(); }
+```
+
+Inside `safe`, do not write: `new`/`delete`/`malloc`/`memcpy`, pointer or iterator
+arithmetic (`it + 1`, `p[i]`, `*it`), `reinterpret_cast`, `const_cast`, C casts to
+pointers, `static_cast` to pointer or reference. Use indexes, range-for,
+`std::make_unique`, `std::span`. Errors also come from: using a variable after
+`std::move` (even if only one branch moves it), using a reference, pointer, view or
+iterator after its container was modified, returning a reference to a local, writing a
+shared variable in a task or `parallel for` without `lock`/`std::atomic`. Fix the cause
+(copy the value, use an index, reorder) before resorting to `unsafe { }`.
+
+### Tasks
+
+```cpp
+int work(int x) { return x * 2; }
+
+int main() {
+    auto t = spawn work(3);                       // stde::Task<int>; arguments copied now
+    auto u = spawn { return work(4); };           // block: variables by reference, loop variables copied
+    int sum = t.get() + u.get();                  // waits; rethrows; only once
+
+    std::vector<int> out(100);
+    parallel for (int i = 0; i < 100; ++i) out[i] = work(i);   // also: parallel for (auto& x : range)
+
+    std::mutex mutex;
+    parallel {                                    // waits for the spawns inside
+        spawn { lock (mutex) { sum += 1; } }
+        spawn { lock (mutex) { sum += 1; } }
+    }
+    return sum == 16 && out[99] == 198 ? 0 : 1;
+}
+```
+
+`Task` waits in its destructor: `spawn f();` alone is not allowed outside
+`parallel { }`. Use `std::ref(x)` to pass a reference. No `break`/`return` out of
+`parallel`. Prefer this to `std::thread`/`std::async`.
 
 ### Custom decorators
 
@@ -254,6 +305,9 @@ All in `stde::`.
 | `<json>` | `Json::parse(text)`, `try_parse`, `Json::object({{"a", 1}})`, `Json::array({1})`, `json["a"][0]`, `.dump(2)`, `.find("a")`, `.contains`, `.push`, `.as_string()` / `as_integer` / `as_double` / `as_bool` / `as_array` / `as_object`, `.get<T>()`; `to_json(x)`, `from_json<T>(json)`; `JsonError` |
 | `<text>` | `split`, `split_words`, `split_lines`, `join(range, ", ")`, `trim`, `replace_all`, `starts_with`, `ends_with`, `contains`, `to_lower`, `to_upper`, `repeat`, `parse<int>("42")` (optional) |
 | `<file>` | `read_text`, `try_read_text` (optional), `read_lines`, `write_text`, `append_text` |
+| `<task>` | included by `spawn`/`parallel`: `parallel_map(range, f)`, `parallel_reduce(range, identity, op)`, `parallel_sort(first, last)`, `blocking(f)` |
+| `<channel>` | `Channel<T> c(capacity); c.send(x); c.receive()` (optional); `for (auto& x : c)`; `c.close()` |
+| `<guarded>` | `Guarded<T> g; g.lock()->method(); auto a = g.lock(); *a = …; g.with([](auto& x) {…})` |
 | `<event>` | `Event<int> e; Connection c = e.subscribe([](int v) {…}); e(3); c.disconnect();` the subscription ends with `c`: store it, or `detach()` |
 | `<ioutput>` | `IOutput` (override `write(std::string_view)`), `OutputRedirection r(output);` until the end of the scope, `StringOutput`, `FileOutput`, `capture_output(function)` |
 | `<dynamic_list>` | `DynamicList l = {1, "a"}; l.push(x); l.of<int>(); l.at<int>(0); l.each<int>(f); l.remove<int>();` |
@@ -264,7 +318,7 @@ All in `stde::`.
 - Macro bodies are not translated: no construct inside `#define`.
 - `#if` is not evaluated: code in both branches must be readable by cxxe.
 - `dynamic` is a reserved type name. `property`, `match`, `defer`, `value`, `get`,
-  `set`, `as` stay usable as ordinary names.
+  `set`, `as`, `safe`, `spawn`, `parallel`, `lock` stay usable as ordinary names.
 - To run something when a variable changes, use a property whose `set` calls an
   `stde::Event`.
 
