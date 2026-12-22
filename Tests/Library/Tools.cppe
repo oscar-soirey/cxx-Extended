@@ -1,0 +1,50 @@
+// <text>, <file>, <event> and <stopwatch>
+#include "check.hpp"
+#include <event>
+#include <file>
+#include <filesystem>
+#include <stopwatch>
+#include <text>
+
+class Player {
+public:
+    stde::Event<int> on_score;
+    int score = 0;
+    property score { get { return score; } set { score = value; on_score(score); } }
+};
+
+int main() {
+    CHECK(stde::join(stde::split("a,b,,c", ","), "|") == "a|b||c" && stde::split("", ",").size() == 1 && stde::split_words("  a  b\n").size() == 2);
+    CHECK(stde::trim("  x ") == "x" && stde::trim("--x-", "-") == "x" && stde::trim("   ").empty());
+    CHECK((stde::parse<int>(" 42 ") ?? 0) == 42 && !stde::parse<int>("4x") && !stde::parse<int>("") && !stde::parse<unsigned char>("300") && !stde::parse<unsigned>("-1"));
+    CHECK(stde::parse<double>("2.5") == 2.5 && stde::parse<signed char>("65") == 65 && !stde::parse<int>("99999999999"));
+    CHECK(stde::replace_all("aXbX", "X", "--") == "a--b--" && stde::to_upper("aé") == "Aé" && stde::repeat("ab", 2) == "abab");
+    CHECK(stde::split_lines("a\r\nb\n").size() == 2 && stde::starts_with("abc", "ab") && stde::ends_with("abc", "bc") && !stde::ends_with("c", "bc") && stde::contains("abc", "b"));
+
+    const auto path = std::filesystem::temp_directory_path() / "cxxe-tools-test.txt";
+    defer std::filesystem::remove(path);
+    stde::write_text(path, "l1\r\nl2\n");
+    stde::append_text(path, "l3");
+    CHECK(stde::read_lines(path).size() == 3 && stde::read_lines(path)[0] == "l1" && stde::read_text(path) == "l1\r\nl2\nl3");
+    CHECK(!stde::try_read_text(path / "nope"));
+    CHECK_THROWS(std::runtime_error, stde::read_text(path / "nope"));
+
+    Player player;
+    int seen = 0;
+    {
+        auto connection = player.on_score.subscribe([&](int s) { seen += s; });
+        player.score = 3;
+        player.score += 1;
+    }
+    player.score = 100;
+    CHECK(seen == 7 && player.on_score.size() == 0);
+    stde::Event<> once;
+    stde::Connection self;
+    self = once.subscribe([&] { ++seen; self.disconnect(); });
+    once(); once();
+    CHECK(seen == 8 && !self.connected());
+
+    stde::Stopwatch watch;
+    CHECK(watch.seconds() >= 0 && stde::measure([] {}) >= 0 && watch.restart() >= 0);
+    return 0;
+}

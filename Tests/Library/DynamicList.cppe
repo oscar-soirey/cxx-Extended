@@ -1,0 +1,24 @@
+// <dynamic_list>
+#include "check.hpp"
+#include <dynamic_list>
+#include <string>
+
+int main() {
+    stde::DynamicList list = {42, "hello", 3.5};
+    list.push(std::string("w"));
+    list.push(8);
+    CHECK(list.size() == 5 && list.of<int>().size() == 2 && list.at<int>(0) == 42 && list.count<const char*>() == 1);
+    int total = 0;
+    for (const auto& v : list) {
+        match v { int: total += v; const char*: total += 100; default: total += 1000; }
+    }
+    CHECK(total == 2150);
+    list.each<int>([](int& n) { n *= 2; });
+    CHECK(list[0] == 84 && list.pop() == 16 && list.remove<double>() == 1 && list.size() == 3);
+    list.insert(0, true);
+    list.erase(1);
+    CHECK(list[0].is<bool>() && list[1] == "hello" && list.contains<std::string>());
+    CHECK_THROWS(std::out_of_range, list.at(9));
+    CHECK_THROWS(std::bad_any_cast, list.at<int>(0));
+    return 0;
+}

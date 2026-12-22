@@ -1,0 +1,66 @@
+// <json> and @serializable.
+#include "check.hpp"
+#include <json>
+#include <map>
+#include <memory>
+#include <optional>
+#include <set>
+#include <string>
+#include <vector>
+
+enum class Mode { Fast, Slow = 5 };
+namespace app {
+@serializable struct Base { int id = 1; };
+@serializable class Config : public Base {
+    int secret = 7;
+public:
+    int width = 800, height = 600;
+    property width { set { width = value; } }
+    std::vector<std::string> recent;
+    std::map<std::string, double> values;
+    std::optional<int> optional;
+    std::unique_ptr<Base> child;
+    Mode mode = Mode::Slow;
+    Base inner;
+    int pair[2] = {1, 2};
+    static int count;
+    void set(int s) { secret = s; }
+    int get() const { return secret; }
+};
+}
+template <class T> @serializable struct Box { T value{}; };
+
+int main() {
+    app::Config c;
+    c.recent = {"a\"\n", "é"};
+    c.values["pi"] = 3.25;
+    c.set(99);
+    c.id = 5;
+    c.inner.id = 8;
+    c.child = std::make_unique<app::Base>();
+    stde::Json json = stde::to_json(c);
+    app::Config d = stde::from_json<app::Config>(stde::Json::parse(json.dump(2)));
+    CHECK(d.get() == 99 && d.id == 5 && d.inner.id == 8 && d.recent == c.recent && d.values == c.values && !d.optional);
+    CHECK(d.child && d.child->id == 1 && d.mode == Mode::Slow && d.pair[1] == 2);
+    CHECK(json["mode"] == "Slow" && json["recent"][0] == "a\"\n" && !json.contains("count"));
+    // unknown keys are ignored, missing ones keep their default
+    CHECK(stde::from_json<app::Config>(stde::Json::parse("{\"width\": 3, \"zzz\": 1}")).height == 600);
+    CHECK(stde::to_json(Box<std::set<int>>{{3, 1}}).dump() == "{\"value\":[1,3]}");
+
+    const char* text = "[1, 2.5, -3e2, true, null, \"\\u00e9\\ud83d\\ude00\", {}, []]";
+    CHECK(stde::Json::parse(text).dump() == "[1,2.5,-300.0,true,null,\"é😀\",{},[]]");
+    stde::Json built;
+    built["a"]["b"].push(1);
+    built["a"]["b"].push("x");
+    CHECK(built.dump() == "{\"a\":{\"b\":[1,\"x\"]}}" && built["a"].erase("b") && built["a"].size() == 0);
+    CHECK(stde::Json(0.1).dump() == "0.1" && stde::Json(9007199254740993LL).dump() == "9007199254740993");
+    for (const char* bad : {"", "[1,]", "{\"a\" 1}", "01", "\"x", "tru", "1 2", "[1", "\"\\q\"", "\"\\ud800\"", "-", "1."})
+        CHECK(!stde::Json::try_parse(bad));
+    CHECK(!stde::Json::try_parse(std::string(100000, '[')));
+    try { (void)stde::Json::parse("{\"a\":\n 01}"); return 1; } catch (const stde::JsonError& e) { CHECK(std::string(e.what()).find("line 2, column 3") != std::string::npos); }
+    try { (void)stde::from_json<app::Config>(stde::Json::parse("{\"width\": \"x\"}")); return 1; }
+    catch (const stde::JsonError& e) { CHECK(std::string(e.what()).find("'width'") != std::string::npos); }
+    CHECK_THROWS(stde::JsonError, stde::from_json<unsigned char>(stde::Json(300)));
+    CHECK_THROWS(stde::JsonError, stde::from_json<Mode>(stde::Json("Medium")));
+    return 0;
+}

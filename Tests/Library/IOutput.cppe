@@ -1,0 +1,42 @@
+// <ioutput>
+#include "check.hpp"
+#include <cstdio>
+#include <iostream>
+#include <ioutput>
+#include <string>
+
+struct Counter : stde::IOutput {
+    std::size_t bytes = 0, flushes = 0;
+    void write(std::string_view text) override { bytes += text.size(); }
+    void flush() override { ++flushes; }
+};
+
+int main() {
+    CHECK(stde::capture_output([] { std::printf("a%d", 1); std::cout << "b"; std::puts("c"); std::fputs("d", stdout); }) == "a1bc\nd");
+    Counter counter;
+    stde::StringOutput text;
+    stde::TeeOutput tee{&counter, &text};
+    {
+        stde::OutputRedirection redirection(tee);
+        std::printf("x");
+        redirection.flush();
+        CHECK(text.str() == "x" && counter.flushes == 1);
+        std::cout << std::string(200000, 'y');
+        redirection.flush();
+        CHECK(counter.bytes == 200001);
+        std::fprintf(redirection.original(), "not captured\n");
+        // nested
+        CHECK(stde::capture_output([] { std::cout << "inner"; }) == "inner");
+        std::printf("z");
+    }
+    CHECK(counter.bytes == 200002);
+    stde::StringOutput errors;
+    { stde::OutputRedirection redirection(errors, stde::OutputStream::Err); std::cerr << "err"; std::fprintf(stderr, "or"); }
+    CHECK(errors.str() == "error");
+    std::string called;
+    stde::CallbackOutput callback([&](std::string_view t) { called += t; });
+    { stde::OutputRedirection redirection(callback); std::cout << "cb"; }
+    CHECK(called == "cb");
+    std::printf("back\n");
+    return 0;
+}
