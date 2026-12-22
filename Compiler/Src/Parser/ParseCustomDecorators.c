@@ -1,7 +1,13 @@
 /*
  * Parser/ParseCustomDecorators.c
  *
- * User-defined decorator declarations.
+ * User-defined decorator declarations:
+ *
+ *   [template <...>] type @name[(parameters)] -> func(int a) { body }
+ *   [template <...>] type @name[(parameters)] -> func(...)   { body }
+ *
+ * The declaration disappears from the generated C++; its body is expanded
+ * around each function decorated with @name.
  */
 
 #include "Core/Common.h"
@@ -10,115 +16,67 @@
 #include "Core/StrBuf.h"
 #include "Ir/Ir.h"
 
-int looks_like_custom_decorator_decl(Parser *p, size_t a, size_t b, int64_t parent, size_t *end_out) {
-    size_t at = SIZE_MAX, name_i, params_open, params_close, func_i, target_open, target_close, body_open, body_close;
+/* The `@` of a decorator declaration starting at a, or TOK_NONE. */
+static size_t find_declaration_at(Parser *p, size_t a, size_t b) {
+    static const char *const stop[] = { ";", "{", "}", "(", ")", "=", ",", NULL };
+    const TokenVec *tv = &p->ir->tokens;
     size_t i;
-    int par = 0, br = 0, cur = 0, angle = 0;
-    (void)parent;
-    if (a > b) return 0;
-    /* Locate a top-level @ before the statement ends. */
-    if (!find_top_level_at(p, a, b, &at) || at <= a || at + 1 > b) return 0;
-    name_i = at + 1;
-    if (!is_decorator_identifier(p, name_i)) return 0;
-    i = name_i + 1;
-    params_open = SIZE_MAX;
-    if (i <= b && str_eq(pt(p, i), "(")) {
-        params_open = i;
-        params_close = find_matching(p, params_open, b + 1);
-        if (params_close > b) return 0;
-        i = params_close + 1;
-    } else {
-        params_close = SIZE_MAX;
+    for (i = a; i <= b; ++i) {
+        if (tok_is(tv, i, "@")) return i > a ? i : TOK_NONE;
+        if (tok_is(tv, i, "decltype") && tok_is(tv, i + 1, "(")) { i = find_matching(p, i + 1, b + 1); continue; }
+        if (tok_is(tv, i, "<")) { size_t m = tok_template_close(tv, i, b); if (m != TOK_NONE) i = m; continue; }
+        if (tok_is_any(tv, i, stop) || pk(p, i) == TK_PP) return TOK_NONE;
     }
-    if (i > b || !str_eq(pt(p, i), "->")) return 0;
-    i++;
-    if (i > b || !str_eq(pt(p, i), "func")) return 0;
-    func_i = i;
-    i++;
-    if (i > b || !str_eq(pt(p, i), "(")) return 0;
-    target_open = i;
-    target_close = find_matching(p, target_open, b + 1);
-    if (target_close > b) return 0;
-    i = target_close + 1;
-    while (i <= b && (str_eq(pt(p, i), "const") || str_eq(pt(p, i), "noexcept") || str_eq(pt(p, i), "&") || str_eq(pt(p, i), "&&") || str_eq(pt(p, i), "requires"))) i++;
-    if (i > b || !str_eq(pt(p, i), "{")) return 0;
-    body_open = i;
-    body_close = find_matching(p, body_open, b + 1);
-    if (body_close > b) return 0;
-    if (end_out) *end_out = body_close;
-    (void)cur; (void)par; (void)br; (void)angle; (void)func_i;
-    return 1;
+    return TOK_NONE;
 }
 
-int parse_custom_decorator_decl(Parser *p, size_t a, size_t b, int64_t parent) {
-    size_t at = SIZE_MAX, name_i, name_end, params_open, params_close, target_open, target_close, body_open, body_close, i;
-    size_t template_i = SIZE_MAX, template_close = SIZE_MAX, decl_start = a;
-    if (!find_top_level_at(p, a, b, &at) || at <= a || at + 1 > b) return 0;
-    if (str_eq(pt(p, a), "template")) {
-        template_i = a;
-        {
-            size_t open = a + 1;
-            while (open < at && !str_eq(pt(p, open), "<")) open++;
-            if (open >= at) return 0;
-            template_close = find_template_close_cpp(p, open, at);
-            if (template_close == SIZE_MAX || template_close + 1 >= at) return 0;
-            decl_start = template_close + 1;
-        }
-    }
+size_t parse_custom_decorator_decl(Parser *p, size_t a, size_t b, int64_t parent) {
+    const TokenVec *tv = &p->ir->tokens;
+    size_t at = find_declaration_at(p, a, b), name_i, params_open = TOK_NONE, params_close = TOK_NONE;
+    size_t target_open, target_close, body_open, body_close = TOK_NONE, i;
+    int64_t n, target;
+    if (at == TOK_NONE) return TOK_NONE;
     name_i = at + 1;
-    if (!is_decorator_identifier(p, name_i)) return 0;
-    name_end = name_i;
-    while (name_end + 2 <= b && str_eq(pt(p, name_end + 1), "::") && is_decorator_identifier(p, name_end + 2)) name_end += 2;
-    i = name_end + 1;
-    params_open = params_close = SIZE_MAX;
-    if (i <= b && str_eq(pt(p, i), "(")) {
+    if (!is_identifier(p, name_i)) ir_die_at(p->ir, at, "expected a decorator name after '@'");
+    i = name_i + 1;
+    if (tok_is(tv, i, "(")) {
         params_open = i;
         params_close = find_matching(p, i, b + 1);
-        if (params_close > b) return 0;
         i = params_close + 1;
     }
-    if (i > b || !str_eq(pt(p, i), "->")) return 0;
-    if (i + 2 > b || !str_eq(pt(p, i + 1), "func") || !str_eq(pt(p, i + 2), "(")) return 0;
+    if (!tok_is(tv, i, "->") || !tok_is(tv, i + 1, "func") || !tok_is(tv, i + 2, "("))
+        ir_die_at(p->ir, at, "expected '-> func(...)' in the declaration of decorator '%s'", pt(p, name_i));
     target_open = i + 2;
     target_close = find_matching(p, target_open, b + 1);
-    if (target_close > b) return 0;
-    i = target_close + 1;
-    while (i <= b && (str_eq(pt(p, i), "const") || str_eq(pt(p, i), "noexcept") || str_eq(pt(p, i), "&") || str_eq(pt(p, i), "&&") || str_eq(pt(p, i), "requires"))) i++;
-    if (i > b || !str_eq(pt(p, i), "{")) return 0;
-    body_open = i;
-    body_close = find_matching(p, body_open, b + 1);
-    if (body_close > b) return 0;
+    body_open = target_close + 1;
+    if (!tok_is(tv, body_open, "{") || (body_close = tok_match(tv, body_open)) == TOK_NONE || body_close > b)
+        ir_die_at(p->ir, at, "decorator '%s' needs a body", pt(p, name_i));
 
-    {
-        int64_t n = ir_add_node(p->ir, N_CUSTOM_DECORATOR, a, body_close, parent);
-        Str rt; str_init(&rt);
-        {
-            char *decl_return = token_range_text(p, decl_start, at - 1);
-            str_put(&rt, decl_return);
-            free(decl_return);
+    n = ir_add_node(p->ir, N_CUSTOM_DECORATOR, a, body_close, parent);
+    node_set_name(p->ir, n, pt(p, name_i));
+    node_set_qualified_scope(p, n, pt(p, name_i));
+    node_set_return_range(p, n, a, at - 1);
+    node_set_value_range(p, n, a, body_close);
+    p->ir->nodes[n].tok_b = body_open;
+    ir_add_child(p->ir, parent, n);
+    /* parse_template() has consumed `template <...>`: find it again just
+       before the declaration. */
+    if (a > 0 && (tok_is(tv, a - 1, ">") || tok_is(tv, a - 1, ">>"))) {
+        size_t lt = tok_template_open(tv, a - 1, 0);
+        if (lt != TOK_NONE && lt > 0 && tok_is(tv, lt - 1, "template")) {
+            parse_custom_decorator_template_decl(p, n, lt - 1, a - 1);
+            /* Keep the header in the node: it disappears with the decorator. */
+            p->ir->nodes[n].first_tok = lt - 1;
+            node_set_value_range(p, n, lt - 1, body_close);
         }
-        str_trim_ascii(&rt);
-        node_set_return(p->ir, n, rt.data ? rt.data : "");
-        str_free(&rt);
-        {
-            char *decorator_name = join_qualified(p, name_i, name_end);
-            char *decorator_qualified = scope_qualified(p, decorator_name);
-            node_set_name(p->ir, n, decorator_name);
-            node_set_qualified(p->ir, n, decorator_qualified);
-            free(decorator_name); free(decorator_qualified);
-        }
-        node_set_value_range(p, n, a, body_close);
-        ir_add_child(p->ir, parent, n);
-        if (template_i != SIZE_MAX) parse_custom_decorator_template_decl(p, n, template_i, template_close);
-        if (params_open != SIZE_MAX && params_close > params_open + 1) parse_parameters(p, n, params_open + 1, params_close - 1);
-        {
-            int64_t target = ir_add_node(p->ir, N_DECORATOR_TARGET, target_open - 1, target_close, n);
-            node_set_name(p->ir, target, "func");
-            node_set_value_range(p, target, target_open - 1, target_close);
-            ir_add_child(p->ir, n, target);
-            if (target_close == target_open + 2 && str_eq(pt(p, target_open + 1), "...")) p->ir->nodes[target].flags |= NF_DECORATOR_VARIADIC;
-            else if (target_close > target_open + 1) parse_parameters(p, target, target_open + 1, target_close - 1);
-        }
-        return 1;
     }
+    if (params_open != TOK_NONE && params_close > params_open + 1) parse_parameters(p, n, params_open + 1, params_close - 1);
+    target = ir_add_node(p->ir, N_DECORATOR_TARGET, target_open - 1, target_close, n);
+    node_set_name(p->ir, target, "func");
+    node_set_value_range(p, target, target_open - 1, target_close);
+    ir_add_child(p->ir, n, target);
+    if (target_close == target_open + 2 && tok_is(tv, target_open + 1, "...")) p->ir->nodes[target].flags |= NF_DECORATOR_VARIADIC;
+    else if (target_close > target_open + 1) parse_parameters(p, target, target_open + 1, target_close - 1);
+    if (body_close > body_open + 1) add_expr_nodes(p, n, body_open + 1, body_close - 1);
+    return body_close;
 }

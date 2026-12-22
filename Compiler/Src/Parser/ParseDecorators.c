@@ -1,7 +1,7 @@
 /*
  * Parser/ParseDecorators.c
  *
- * CXXE native decorators (@decorator<...>) parsing.
+ * Decorator uses: @name, @ns::name<T>(args).
  */
 
 #include "Core/Common.h"
@@ -18,6 +18,7 @@ static void parser_pending_push(Parser *p, int64_t id) {
     p->pending_decorators[p->pending_decorator_n++] = id;
 }
 
+/* Attaches the decorators read so far to the declaration they precede. */
 void parser_apply_pending(Parser *p, int64_t target) {
     size_t i;
     for (i = 0; i < p->pending_decorator_n; ++i) {
@@ -28,153 +29,87 @@ void parser_apply_pending(Parser *p, int64_t target) {
     p->pending_decorator_n = 0;
 }
 
-size_t find_template_close_cpp(Parser *p, size_t open_i, size_t end_exclusive) {
-    size_t i;
-    int depth = 0;
-    if (open_i >= p->ir->tokens.n || !str_eq(pt(p, open_i), "<")) return SIZE_MAX;
-    for (i = open_i; i < end_exclusive && i < p->ir->tokens.n; ++i) {
-        const char *t = pt(p, i);
-        if (str_eq(t, "<")) depth++;
-        else if (str_eq(t, ">")) {
-            if (depth > 0) depth--;
-            if (depth == 0) return i;
-        } else if (str_eq(t, ">>")) {
-            if (depth <= 2) return i;
-            depth -= 2;
-        } else if (str_eq(t, ">>>")) {
-            if (depth <= 3) return i;
-            depth -= 3;
-        }
-    }
-    return SIZE_MAX;
-}
-
-static size_t split_template_args_parser(Parser *p, size_t a, size_t b,
-                                          size_t *starts, size_t *ends, size_t cap) {
-    size_t count = 0, start = a, i;
-    int par = 0, br = 0, cur = 0, angle = 0;
-    if (a > b) return 0;
-    for (i = a; i <= b; ++i) {
-        const char *t = pt(p, i);
-        if (str_eq(t, "(")) par++;
-        else if (str_eq(t, ")") && par) par--;
-        else if (str_eq(t, "[")) br++;
-        else if (str_eq(t, "]") && br) br--;
-        else if (str_eq(t, "{")) cur++;
-        else if (str_eq(t, "}") && cur) cur--;
-        else if (str_eq(t, "<")) angle++;
-        else if (str_eq(t, ">") && angle) angle--;
-        else if (str_eq(t, ">>")) angle -= angle >= 2 ? 2 : angle;
-        else if (str_eq(t, ">>>")) angle -= angle >= 3 ? 3 : angle;
-        else if (str_eq(t, ",") && par == 0 && br == 0 && cur == 0 && angle == 0) {
-            if (start <= i - 1 && count < cap) {
-                starts[count] = start;
-                ends[count] = i - 1;
-                count++;
-            }
-            start = i + 1;
-        }
-    }
-    if (start <= b && count < cap) {
-        starts[count] = start;
-        ends[count] = b;
-        count++;
-    }
-    return count;
-}
-
 static void parse_decorator_template_args(Parser *p, int64_t parent, size_t open, size_t close) {
     int64_t tpl = ir_add_node(p->ir, N_DECORATOR_TEMPLATE, open, close, parent);
-    size_t starts[128], ends[128], n, i;
+    size_t next = open + 1, s, e;
     node_set_name(p->ir, tpl, "template_args");
     node_set_value_range(p, tpl, open, close);
     ir_add_child(p->ir, parent, tpl);
     if (close <= open + 1) return;
-    n = split_template_args_parser(p, open + 1, close - 1, starts, ends, 128);
-    for (i = 0; i < n; ++i) {
-        int64_t arg = ir_add_node(p->ir, N_DECORATOR_TEMPLATE_ARG, starts[i], ends[i], tpl);
-        node_set_value_range(p, arg, starts[i], ends[i]);
+    while (tok_next_item(&p->ir->tokens, &next, close - 1, 0, &s, &e)) {
+        int64_t arg = ir_add_node(p->ir, N_DECORATOR_TEMPLATE_ARG, s, e, tpl);
+        node_set_value_range(p, arg, s, e);
         ir_add_child(p->ir, tpl, arg);
     }
 }
 
-void parse_custom_decorator_template_decl(Parser *p, int64_t parent,
-                                                  size_t template_i, size_t template_close) {
+void parse_custom_decorator_template_decl(Parser *p, int64_t parent, size_t template_i, size_t template_close) {
     int64_t tpl = ir_add_node(p->ir, N_TEMPLATE, template_i, template_close, parent);
-    size_t open = template_i + 1, starts[128], ends[128], n = 0, i;
+    size_t next = template_i + 2, s, e;
     node_set_value_range(p, tpl, template_i, template_close);
     ir_add_child(p->ir, parent, tpl);
-    while (open < template_close && !str_eq(pt(p, open), "<")) open++;
-    if (open >= template_close || template_close <= open + 1) return;
-    n = split_template_args_parser(p, open + 1, template_close - 1, starts, ends, 128);
-    for (i = 0; i < n; ++i) {
-        size_t aa = starts[i], bb = ends[i], j;
+    if (template_close <= next) return;
+    while (tok_next_item(&p->ir->tokens, &next, template_close - 1, 0, &s, &e)) {
         NodeKind k = N_TEMPLATE_NON_TYPE_PARAM;
-        const char *name = NULL;
-        if (str_eq(pt(p, aa), "typename") || str_eq(pt(p, aa), "class")) k = N_TEMPLATE_TYPE_PARAM;
-        else if (str_eq(pt(p, aa), "template")) k = N_TEMPLATE_TEMPLATE_PARAM;
-        for (j = bb + 1; j-- > aa;) {
-            if (is_identifier(p, j)) { name = pt(p, j); break; }
-            if (j == aa) break;
-        }
-        {
-            int64_t pn = ir_add_node(p->ir, k, aa, bb, tpl);
-            if (name) node_set_name(p->ir, pn, name);
-            node_set_value_range(p, pn, aa, bb);
-            if (k == N_TEMPLATE_TYPE_PARAM) node_set_type(p->ir, pn, pt(p, aa));
-            ir_add_child(p->ir, tpl, pn);
-        }
+        size_t j, end = e;
+        int64_t pn;
+        if (str_eq(pt(p, s), "typename") || str_eq(pt(p, s), "class")) k = N_TEMPLATE_TYPE_PARAM;
+        else if (str_eq(pt(p, s), "template")) k = N_TEMPLATE_TEMPLATE_PARAM;
+        for (j = s; j <= e; ++j) if (str_eq(pt(p, j), "=")) { end = j - 1; break; }
+        pn = ir_add_node(p->ir, k, s, e, tpl);
+        for (j = end + 1; j-- > s;) if (is_identifier(p, j)) { node_set_name(p->ir, pn, pt(p, j)); break; }
+        node_set_value_range(p, pn, s, e);
+        if (k == N_TEMPLATE_TYPE_PARAM) node_set_type(p->ir, pn, pt(p, s));
+        ir_add_child(p->ir, tpl, pn);
     }
+}
+
+static uint32_t native_decorator_flags(const char *name) {
+    if (str_eq(name, "register")) return NF_DECORATOR_NATIVE | NF_DECORATOR_REGISTER;
+    if (str_eq(name, "exposed")) return NF_DECORATOR_NATIVE | NF_DECORATOR_EXPOSED;
+    if (str_eq(name, "serializable")) return NF_DECORATOR_NATIVE | NF_DECORATOR_SERIALIZE;
+    if (str_eq(name, "deprecated") || str_eq(name, "since") || str_eq(name, "experimental"))
+        return NF_DECORATOR_NATIVE | NF_DECORATOR_LIFECYCLE;
+    return 0;
 }
 
 static size_t parse_one_decorator(Parser *p, size_t a, size_t b) {
-    size_t i = a + 1, end, name_end;
-    char *spelling = NULL, *qualified = NULL;
-    if (i > b || !is_decorator_identifier(p, i)) return a;
-    end = i;
-    while (end + 2 <= b && str_eq(pt(p, end + 1), "::") && is_decorator_identifier(p, end + 2)) end += 2;
+    const TokenVec *tv = &p->ir->tokens;
+    size_t first = a + 1, name_end, end, template_open = TOK_NONE, template_close = TOK_NONE;
+    char *spelling, *qualified;
+    int64_t n;
+    if (first > b || !tok_is_word(tv, first)) ir_die_at(p->ir, a, "expected a decorator name after '@'");
+    end = first;
+    while (end + 2 <= b && str_eq(pt(p, end + 1), "::") && tok_is_word(tv, end + 2)) end += 2;
     name_end = end;
     if (end + 1 <= b && str_eq(pt(p, end + 1), "<")) {
-        size_t tc = find_template_close_cpp(p, end + 1, b + 1);
-        if (tc == SIZE_MAX) return a;
-        end = tc;
+        template_open = end + 1;
+        template_close = tok_template_close(tv, template_open, b);
+        if (template_close == TOK_NONE) ir_die_at(p->ir, template_open, "unterminated template arguments of decorator '%s'", pt(p, name_end));
+        end = template_close;
     }
     if (end + 1 <= b && str_eq(pt(p, end + 1), "(")) {
-        size_t pc = find_matching(p, end + 1, b + 1);
-        if (pc > b) return a;
-        end = pc;
+        end = tok_match(tv, end + 1);
+        if (end == TOK_NONE || end > b) ir_die_at(p->ir, a, "unterminated arguments of decorator '%s'", pt(p, name_end));
     }
-    spelling = join_qualified(p, i, name_end);
+    if (name_end > first) spelling = join_qualified(p, first, name_end);
+    else spelling = xstrdup0(pt(p, first));
     qualified = scope_qualified(p, spelling);
-    {
-        int64_t n = ir_add_node(p->ir, N_DECORATOR, a, end, -1);
-        p->ir->nodes[n].aux = UINT64_MAX;
-        node_set_name(p->ir, n, spelling);
-        node_set_qualified(p->ir, n, qualified);
-        node_set_value_range(p, n, a, end);
-        if (name_end + 1 <= end && str_eq(pt(p, name_end + 1), "<")) {
-            size_t tc = find_template_close_cpp(p, name_end + 1, end + 1);
-            if (tc != SIZE_MAX) parse_decorator_template_args(p, n, name_end + 1, tc);
-        }
-        free(spelling); free(qualified);
-        if (str_eq(p->ir->nodes[n].name, "register") || str_eq(p->ir->nodes[n].name, "exposed")) {
-            p->ir->nodes[n].flags |= NF_DECORATOR_NATIVE;
-            if (str_eq(p->ir->nodes[n].name, "register")) p->ir->nodes[n].flags |= NF_DECORATOR_REGISTER;
-            else p->ir->nodes[n].flags |= NF_DECORATOR_EXPOSED;
-        }
-        p->ir->nodes[n].parent = -1;
-        parser_pending_push(p, n);
-    }
+    n = ir_add_node(p->ir, N_DECORATOR, a, end, -1);
+    p->ir->nodes[n].aux = UINT64_MAX;
+    p->ir->nodes[n].flags |= native_decorator_flags(spelling);
+    node_set_name(p->ir, n, spelling);
+    node_set_qualified(p->ir, n, qualified);
+    node_set_value_range(p, n, a, end);
+    if (template_open != TOK_NONE) parse_decorator_template_args(p, n, template_open, template_close);
+    free(spelling);
+    free(qualified);
+    parser_pending_push(p, n);
     return end;
 }
 
-void parse_decorator_sequence(Parser *p, size_t *io_i, size_t b, int64_t parent) {
+void parse_decorator_sequence(Parser *p, size_t *io_i, size_t b) {
     size_t i = *io_i;
-    (void)parent;
-    while (i <= b && str_eq(pt(p, i), "@")) {
-        size_t end = parse_one_decorator(p, i, b);
-        if (end < i) break;
-        i = end + 1;
-    }
+    while (i <= b && str_eq(pt(p, i), "@")) i = parse_one_decorator(p, i, b) + 1;
     *io_i = i;
 }
