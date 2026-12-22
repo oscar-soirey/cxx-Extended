@@ -24,6 +24,8 @@
 
 char *g_cxxe_executable_dir = NULL;
 
+/* Asks the system, since argv[0] is only a name when cxxe is found in the
+   PATH. The standard headers are in stde/ in this directory. */
 char *cxxe_executable_dir0(const char *argv0) {
     char buf[32768];
 #ifdef _WIN32
@@ -75,6 +77,7 @@ char *cxxe_executable_dir0(const char *argv0) {
     return xstrdup0(".");
 }
 
+/* "a/b.c" -> "a", "b.c" -> ".", "/b" -> "/" */
 char *path_dirname0(const char *path) {
     const char *a = strrchr(path, '/');
     const char *b = strrchr(path, '\\');
@@ -93,6 +96,8 @@ char *path_join0(const char *dir, const char *name) {
     return str_take(&s);
 }
 
+/* Removes `.` and `..` and uses `/`, without looking at the disk. The same
+   file then always has the same name. */
 char *normalize_path0(const char *path) {
     Str out; size_t i = 0, n = strlen(path); int absolute = 0, drive;
     char **parts = NULL; size_t pn = 0, pc = 0;
@@ -137,6 +142,7 @@ char *normalize_path0(const char *path) {
     return str_take(&out);
 }
 
+/* Same, from the current directory. */
 char *absolute_path0(const char *path) {
     char cwd[4096];
     char *joined, *result;
