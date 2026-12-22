@@ -28,6 +28,12 @@
       "include": "#defer"
     },
     {
+      "include": "#safe"
+    },
+    {
+      "include": "#parallel"
+    },
+    {
       "include": "#operators"
     },
     {
@@ -215,6 +221,27 @@
     "dynamic": {
       "match": "\\bdynamic\\b",
       "name": "storage.type.dynamic.cxxe"
+    },
+    "safe": {
+      "comment": "safe { ... }, safe int f(), safe class A",
+      "match": "\\b(safe|unsafe)\\b(?=\\s*\\{|\\s+(?:class|struct|namespace|static|inline|constexpr|virtual|explicit|const|void|bool|char|int|unsigned|signed|short|long|float|double|auto|decltype|template|@|~|[A-Za-z_][\\w:]*(?:<[^;{}()]*>)?[\\s*&]+[A-Za-z_~][\\w:]*\\s*\\())",
+      "name": "storage.modifier.safe.cxxe"
+    },
+    "parallel": {
+      "patterns": [
+        {
+          "match": "\\bspawn\\b(?=\\s*(?:\\{|\\[)|\\s+[A-Za-z_])(?!\\s+=)",
+          "name": "keyword.control.spawn.cxxe"
+        },
+        {
+          "match": "\\bparallel\\b(?=\\s+for\\b|\\s*\\{)",
+          "name": "keyword.control.parallel.cxxe"
+        },
+        {
+          "match": "\\block\\b(?=\\s*\\([^;{}]*\\)\\s*\\{)",
+          "name": "keyword.control.lock.cxxe"
+        }
+      ]
     }
   }
 }
