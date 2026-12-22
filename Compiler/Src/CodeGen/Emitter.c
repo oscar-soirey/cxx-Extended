@@ -417,6 +417,7 @@ void emit_cpp_to_str(const IR *ir, Str *result) {
     e.registry = registry_namespace(ir);
     plan_lifecycle_attributes(&e);
     plan_serializers(&e);
+    plan_own_members(&e);
 
     split = prelude_position(ir);
     if (split) { put_trivia(&e, 0); emit_file_range(&e, &ls, 0, split - 1); }
@@ -429,7 +430,7 @@ void emit_cpp_to_str(const IR *ir, Str *result) {
     emit_free(&e);
     /* Plain C++ is copied byte for byte. Otherwise compiler messages must name
        the .cppe file from the first line on. */
-    if (ir->path && (out.len != ir->source_size || (out.len && memcmp(out.data, ir->source, out.len)))) {
+    if (ir->path && (ir->has_own || out.len != ir->source_size || (out.len && memcmp(out.data, ir->source, out.len)))) {
         Str full;
         str_init(&full);
         put_line_directive(&ls, &full, 1);

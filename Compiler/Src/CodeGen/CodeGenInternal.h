@@ -107,5 +107,6 @@ void plan_lifecycle_attributes(Emit *e);
 /* Attributes of a property, written in front of each accessor. Caller frees. */
 char *property_attributes(Emit *e, const IRNode *prop);
 void plan_serializers(Emit *e);
+void plan_own_members(Emit *e);
 
 #endif /* CXXE_CODE_GEN_CODE_GEN_INTERNAL_H */
