@@ -130,6 +130,8 @@ sure of it. See [safe code](features.md#safe-code).
 - A `.cpp` file that is included by another (`#include "part.cpp"`) should not be
   renamed.
 - Precompiled headers and C++20 modules must remain in plain C++ files.
+- With Visual C++, a header of yours that has the name of a standard one
+  (`string.h`, `time.h`…) next to a migrated file would hide it: rename it.
 - Files containing Objective-C++ cannot be migrated: `@` has another meaning.
 
 ## Debugging and tools

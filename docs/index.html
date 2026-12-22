@@ -381,6 +381,7 @@ cxxe_enable(game)                                      # one line per target</co
 <li>Named arguments use the names of the declaration in the header: renaming a parameter there now matters.</li>
 <li>A <code>.cpp</code> file that is included by another (<code>#include "part.cpp"</code>) should not be renamed.</li>
 <li>Precompiled headers and C++20 modules must remain in plain C++ files.</li>
+<li>With Visual C++, a header of yours that has the name of a standard one (<code>string.h</code>, <code>time.h</code>…) next to a migrated file would hide it: rename it.</li>
 <li>Files containing Objective-C++ cannot be migrated: <code>@</code> has another meaning.</li>
 </ul>
 <h2 id="debugging-and-tools">Debugging and tools</h2>
