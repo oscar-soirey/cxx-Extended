@@ -1,0 +1,38 @@
+name: Bootstrap
+
+on:
+  push:
+    branches: ["bootstrap-*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # cxxe with parts written in C++Extended behaves like the C one.
+  bootstrap:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Linux, os: ubuntu-latest }
+          - { name: Linux with sanitizers, os: ubuntu-latest, flags: "-fsanitize=address,undefined -fno-sanitize-recover=all" }
+          - { name: macOS, os: macos-latest }
+          - { name: Windows MSVC, os: windows-latest }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: { python-version: "3.x" }
+      - if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+      - name: Build
+        run: |
+          cmake -S Compiler/Bootstrap -B build -DCMAKE_BUILD_TYPE=Release "-DCMAKE_C_FLAGS=${{ matrix.flags }}" "-DCMAKE_CXX_FLAGS=${{ matrix.flags }} ${{ runner.os == 'Windows' && '/EHsc' || '' }}"
+          cmake --build build --config Release --parallel
+      - name: Same tokens and same C++ as the C compiler
+        run: ctest --test-dir build -C Release --output-on-failure
+      - name: Test suite of the language
+        if: runner.os == 'Linux'
+        run: python3 Tests/run_tests.py --cxxe build/cxxe-bootstrap
