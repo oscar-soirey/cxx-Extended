@@ -47,6 +47,8 @@ typedef struct Emit {
     int dynamic_is_a_name; /* the file declares an enumerator called `dynamic` */
     int needs_runtime;
     char *registry;        /* namespace of this file's register_all(), or NULL */
+    size_t floor;          /* nodes before this position of `order` are being emitted */
+    int no_checks;         /* leave out the checks of safe code (in decltype) */
     int one_line;          /* comments and line breaks are written as a space */
     unsigned unique;       /* counter for generated names */
 } Emit;
@@ -80,6 +82,8 @@ void emit_property_operation(Emit *e, const IRNode *node);
 void emit_decorated_function(Emit *e, const IRNode *fn);
 void emit_get_member(Emit *e, const IRNode *node);
 void emit_factory_call(Emit *e, const IRNode *node);
+
+void emit_safe_check(Emit *e, const IRNode *node);
 
 int is_decorated_function(const IR *ir, const IRNode *n);
 int is_factory_call(const IRNode *n);
