@@ -1,330 +1,230 @@
 /*
  * CodeGen/EmitRegistry.c
  *
- * Runtime registration emission (@register / @exposed classes, enums, factories).
+ * Runtime reflection: registration of @register types, their @exposed members
+ * and enums, factory calls and get_member.
  */
 
 #include "Core/Common.h"
 #include "CodeGen/CodeGenInternal.h"
 #include "Core/Memory.h"
-#include "Core/StrBuf.h"
-#include "Ir/Ir.h"
+#include "Parser/ParserInternal.h"
 #include "Sema/Resolve.h"
+#include "Sema/TypeLookup.h"
 
-static void emit_cxxe_string(Str *out, const char *s) {
-    size_t i;
-    str_ch(out, '"');
-    if (s) {
-        for (i = 0; s[i]; ++i) {
-            unsigned char c = (unsigned char)s[i];
-            if (c == '\\' || c == '"') { str_ch(out, '\\'); str_ch(out, (char)c); }
-            else if (c == '\n') str_put(out, "\\n");
-            else if (c == '\r') str_put(out, "\\r");
-            else if (c == '\t') str_put(out, "\\t");
-            else str_ch(out, (char)c);
-        }
-    }
-    str_ch(out, '"');
-}
+/* ------------------------------------------------------------------------- */
+/* What must be registered                                                    */
+/* ------------------------------------------------------------------------- */
 
-int class_has_runtime_features(const IR *ir) {
+/* The file calls stde::enum_*, or serializes classes: their enum fields are
+   written by name. */
+static int uses_enum_functions(const IR *ir) {
     size_t i;
-    for (i = 0; i < ir->node_count; ++i) {
-        const IRNode *n = &ir->nodes[i];
-        if (n->flags & NF_EXTERNAL_DECL) continue;
-        if ((n->kind == N_CLASS || n->kind == N_STRUCT || n->kind == N_UNION || n->kind == N_ENUM) && (n->flags & NF_REGISTERED)) return 1;
-        if (n->kind == N_GET_MEMBER && (n->flags & NF_GET_MEMBER_RUNTIME)) return 1;
-        if (n->kind == N_FUNC_CALL && n->qualified &&
-            (strcmp(n->qualified, "stde::factory_new") == 0 || strcmp(n->qualified, "stde::factory_find") == 0)) return 1;
-        if (n->kind == N_MATCH_STMT) return 1;
-    }
-    for (i = 0; i < ir->tokens.n; ++i) if (strcmp(ir->tokens.v[i].text, "dynamic") == 0) return 1;
+    for (i = 0; i < ir->node_count; ++i) if ((ir->nodes[i].flags & NF_SERIALIZABLE) && !(ir->nodes[i].flags & NF_EXTERNAL_DECL)) return 1;
+    for (i = 2; i < ir->tokens.n; ++i)
+        if (!strncmp(tok_text(&ir->tokens, i), "enum_", 5) || tok_is(&ir->tokens, i, "string_to_enum") || tok_is(&ir->tokens, i, "get_enum_info"))
+            if (tok_is(&ir->tokens, i - 1, "::") && tok_is(&ir->tokens, i - 2, "stde")) return 1;
     return 0;
 }
 
-static void emit_method_callable_name(const IR *ir, const IRNode *method, Str *out) {
-    size_t a = (size_t)method->first_tok, b = (size_t)method->last_tok, i;
-    if (!method->name || strcmp(method->name, "operator") != 0) {
-        str_put(out, method->name ? method->name : "");
-        return;
+/* Enums are introspectable without @register when a file that needs their
+   names can see their definition. */
+static int is_reachable_enum(const IR *ir, const IRNode *en) {
+    int64_t p;
+    const IRNode *n = en;
+    if (!en->name || !*en->name) return 0;
+    for (p = en->parent; p >= 0; p = ir->nodes[p].parent) {
+        const IRNode *owner = &ir->nodes[p];
+        if (is_class_kind(owner->kind) && ((n->flags & NF_ACCESS_MASK) != NF_ACCESS_PUBLIC || !owner->name || !*owner->name)) return 0;
+        if (owner->kind == N_NAMESPACE && (!owner->name || !*owner->name)) return 0;
+        if (owner->kind != N_NAMESPACE && owner->kind != N_TRANSLATION_UNIT && owner->kind != N_LINKAGE_SPEC && !is_class_kind(owner->kind)) return 0;
+        n = owner;
     }
-    for (i = a; i <= b && i < ir->tokens.n; ++i) {
-        if (strcmp(ir->tokens.v[i].text, "operator") == 0) {
-            /* For operator(), the actual parameter list is the second pair of
-               parentheses. Taking source tokens until the final function-open
-               paren gives the exact callable spelling. */
-            size_t j = i + 1, last_open = SIZE_MAX;
-            int d = 0;
-            for (; j <= b; ++j) {
-                const char *t = ir->tokens.v[j].text;
-                if (strcmp(t, "(") == 0) { d++; last_open = j; }
-                else if (strcmp(t, ")") == 0 && d > 0) d--;
-                if (strcmp(t, "{") == 0 || strcmp(t, ";") == 0) break;
-            }
-            if (last_open != SIZE_MAX) {
-                size_t end = last_open;
-                while (end > i && (strcmp(ir->tokens.v[end - 1].text, ")") == 0 ||
-                       strcmp(ir->tokens.v[end - 1].text, "]") == 0)) end--;
-                for (j = i; j < end; ++j) {
-                    str_put(out, ir->tokens.v[j].text);
-                }
-                return;
-            }
-            str_put(out, "operator");
-            return;
-        }
-    }
-    str_put(out, "operator");
-}
-
-static int field_is_readonly(const IRNode *field) {
-    if (!field->type) return 0;
-    if (strstr(field->type, "const") != NULL) return 1;
-    if (strchr(field->type, '[') != NULL) return 1;
-    return 0;
-}
-
-static void emit_registered_member_field(const IRNode *cls, const IRNode *field, Str *out) {
-    const char *ctype = cls->qualified && *cls->qualified ? cls->qualified : cls->name;
-    str_put(out, ".expose_field(");
-    emit_cxxe_string(out, field->name ? field->name : "");
-    str_put(out, ",\n        [](void* self) -> stde::DynamicValue {\n            auto* obj = static_cast<");
-    str_put(out, ctype ? ctype : "void");
-    str_put(out, "*>(self);\n            return stde::DynamicValue::from(obj->");
-    str_put(out, field->name ? field->name : "");
-    str_put(out, ");\n        }");
-
-    if (!field_is_readonly(field)) {
-        str_put(out, ",\n        [](void* self, const std::any& value) {\n            auto* obj = static_cast<");
-        str_put(out, ctype ? ctype : "void");
-        str_put(out, "*>(self);\n            using MemberType = std::decay_t<decltype(obj->");
-        str_put(out, field->name ? field->name : "");
-        str_put(out, ")>;\n            obj->");
-        str_put(out, field->name ? field->name : "");
-        str_put(out, " = std::any_cast<MemberType>(value);\n        }");
-    }
-    str_put(out, ")");
-}
-
-static size_t function_param_ids(const IR *ir, const IRNode *fn, int64_t *ids, size_t cap) {
-    size_t n = 0;
-    int64_t c;
-    for (c = fn->first_child; c >= 0; c = ir->nodes[c].next_sibling) {
-        if (ir->nodes[c].kind != N_PARAM_DECL) continue;
-        if (ids && n < cap) ids[n] = c;
-        n++;
-    }
-    return n;
-}
-
-static int method_returns_void(const IR *ir, const IRNode *method) {
-    size_t a = (size_t)method->first_tok, b = (size_t)method->last_tok, i;
-    const char *rt = method->return_type ? method->return_type : "";
-    while (*rt && isspace((unsigned char)*rt)) rt++;
-    if (strncmp(rt, "void", 4) == 0 &&
-        (rt[4] == 0 || isspace((unsigned char)rt[4]) || rt[4] == '*')) return 1;
-
-    /* C++ trailing return type: auto f(...) -> void */
-    for (i = a; i + 1 <= b && i < ir->tokens.n; ++i) {
-        if (strcmp(ir->tokens.v[i].text, "->") == 0 && i + 1 <= b &&
-            strcmp(ir->tokens.v[i + 1].text, "void") == 0) return 1;
-    }
-    return 0;
-}
-
-static void emit_registered_member_method(const IR *ir, const IRNode *cls, const IRNode *method, Str *out) {
-    const char *ctype = cls->qualified && *cls->qualified ? cls->qualified : cls->name;
-    int64_t params[64];
-    size_t pn = function_param_ids(ir, method, params, 64), i;
-
-    if (pn > 64) ir_die_at(ir, method->first_tok, "@exposed method '%s' has too many parameters", method->name ? method->name : "<unnamed>");
-
-    str_put(out, ".expose_method(");
-    Str method_name; str_init(&method_name);
-    emit_method_callable_name(ir, method, &method_name);
-    emit_cxxe_string(out, method_name.data ? method_name.data : (method->name ? method->name : ""));
-    str_free(&method_name);
-    str_put(out, ",\n        [](void* self, const std::vector<std::any>& args) -> stde::DynamicValue {\n            if (args.size() != ");
-    {
-        char num[32]; snprintf(num, sizeof(num), "%zu", pn); str_put(out, num);
-    }
-    str_put(out, ") throw std::runtime_error(\"CXXE: invalid argument count for exposed method\");\n            auto* obj = static_cast<");
-    str_put(out, ctype ? ctype : "void");
-    str_put(out, "*>(self);\n");
-
-    for (i = 0; i < pn; ++i) {
-        const IRNode *param = &ir->nodes[params[i]];
-        if (!param->type || !*param->type) ir_die_at(ir, param->first_tok, "cannot emit runtime wrapper for exposed method parameter '%s'", param->name ? param->name : "<unnamed>");
-        str_put(out, "            using P");
-        { char num[32]; snprintf(num, sizeof(num), "%zu", i); str_put(out, num); }
-        str_put(out, " = ");
-        str_put(out, param->type);
-        str_put(out, ";\n            P");
-        { char num[32]; snprintf(num, sizeof(num), "%zu", i); str_put(out, num); }
-        str_put(out, " a");
-        { char num[32]; snprintf(num, sizeof(num), "%zu", i); str_put(out, num); }
-        str_put(out, " = stde::detail::unpack_argument<P");
-        { char num[32]; snprintf(num, sizeof(num), "%zu", i); str_put(out, num); }
-        str_put(out, ">(args[");
-        { char num[32]; snprintf(num, sizeof(num), "%zu", i); str_put(out, num); }
-        str_put(out, "]);\n");
-    }
-
-    if (method_returns_void(ir, method)) {
-        str_put(out, "            obj->");
-        emit_method_callable_name(ir, method, out);
-        str_put(out, "(");
-        for (i = 0; i < pn; ++i) {
-            if (i) str_put(out, ", ");
-            str_put(out, "a");
-            { char num[32]; snprintf(num, sizeof(num), "%zu", i); str_put(out, num); }
-        }
-        str_put(out, ");\n            return stde::DynamicValue();\n");
-    } else {
-        str_put(out, "            return stde::DynamicValue::from(obj->");
-        emit_method_callable_name(ir, method, out);
-        str_put(out, "(");
-        for (i = 0; i < pn; ++i) {
-            if (i) str_put(out, ", ");
-            str_put(out, "a");
-            { char num[32]; snprintf(num, sizeof(num), "%zu", i); str_put(out, num); }
-        }
-        str_put(out, "));\n");
-    }
-
-    str_put(out, "        }");
-    str_put(out, ")");
-}
-
-static void emit_registered_enum(const IR *ir, const IRNode *en, size_t index, Str *out) {
-    int64_t c;
-    str_put(out, "        auto cxxe_enum_");
-    { char num[32]; snprintf(num, sizeof(num), "%zu", index); str_put(out, num); }
-    str_put(out, " = stde::register_enum<"); str_put(out, en->qualified);
-    str_put(out, ">("); emit_cxxe_string(out, en->qualified); str_put(out, ");\n");
-    for (c = en->first_child; c >= 0; c = ir->nodes[c].next_sibling) {
-        const IRNode *ev=&ir->nodes[c];
-        if (ev->kind != N_ENUMERATOR || !ev->name || !*ev->name) continue;
-        str_put(out, "        cxxe_enum_"); { char num[32]; snprintf(num,sizeof(num),"%zu",index); str_put(out,num); }
-        str_put(out, ".value("); emit_cxxe_string(out, ev->name); str_put(out, ", ");
-        str_put(out, en->qualified); str_put(out, "::"); str_put(out, ev->name); str_put(out, ");\n");
-    }
-}
-
-void emit_registered_classes(const IR *ir, Str *out) {
-    size_t i;
-    int any = 0;
-    str_put(out, "\n\nnamespace cxxe_generated {\nstatic void register_all() {\n    static const bool initialized = []() {\n");
-    for (i = 0; i < ir->node_count; ++i) {
-        const IRNode *cls = &ir->nodes[i];
-        int64_t c;
-        if (cls->flags & NF_EXTERNAL_DECL) continue;
-        if (!((cls->kind == N_CLASS || cls->kind == N_STRUCT || cls->kind == N_UNION || cls->kind == N_ENUM) && (cls->flags & NF_REGISTERED))) continue;
-        if (!cls->name || !*cls->name || !cls->qualified || !*cls->qualified)
-            ir_die_at(ir, cls->first_tok, "@register requires a named type");
-        any = 1;
-        if (cls->kind == N_ENUM) { emit_registered_enum(ir, cls, i, out); continue; }
-        str_put(out, "        auto cxxe_class_");
-        { char num[32]; snprintf(num, sizeof(num), "%zu", i); str_put(out, num); }
-        str_put(out, " = stde::register_class<");
-        str_put(out, cls->qualified);
-        str_put(out, ">(");
-        emit_cxxe_string(out, cls->qualified);
-        str_put(out, ");\n");
-        for (c = cls->first_child; c >= 0; c = ir->nodes[c].next_sibling) {
-            const IRNode *m = &ir->nodes[c];
-            if (!(m->flags & NF_EXPOSED)) continue;
-            str_put(out, "        cxxe_class_");
-            { char num[32]; snprintf(num, sizeof(num), "%zu", i); str_put(out, num); }
-            if (m->kind == N_FIELD_DECL) emit_registered_member_field(cls, m, out);
-            else if (m->kind == N_METHOD) emit_registered_member_method(ir, cls, m, out);
-            else ir_die_at(ir, cls->first_tok, "unsupported @exposed member kind");
-            str_put(out, ";\n");
-        }
-    }
-    str_put(out, "        return true;\n    }();\n    (void)initialized;\n}\n}\n");
-    str_put(out, "namespace {\nstruct CxxeAutoRegistration {\n    CxxeAutoRegistration() { cxxe_generated::register_all(); }\n};\nstatic CxxeAutoRegistration cxxe_auto_registration;\n}\n");
-    (void)any;
-}
-
-int node_is_factory_runtime_call(const IRNode *n) {
-    return n->kind == N_FUNC_CALL && n->qualified &&
-        (strcmp(n->qualified, "stde::factory_new") == 0 || strcmp(n->qualified, "stde::factory_find") == 0);
-}
-
-int find_call_close(const IR *ir, const IRNode *call, size_t *open_out, size_t *close_out) {
-    size_t i, open = SIZE_MAX, close = SIZE_MAX;
-    if (call->first_tok >= ir->tokens.n || call->last_tok >= ir->tokens.n) return 0;
-    for (i = (size_t)call->first_tok; i <= (size_t)call->last_tok; ++i) {
-        if (strcmp(ir->tokens.v[i].text, "(") == 0) { open = i; break; }
-    }
-    if (open == SIZE_MAX) return 0;
-    {
-        int d = 0;
-        for (i = open; i <= (size_t)call->last_tok; ++i) {
-            if (strcmp(ir->tokens.v[i].text, "(") == 0) d++;
-            else if (strcmp(ir->tokens.v[i].text, ")") == 0 && --d == 0) { close = i; break; }
-        }
-    }
-    if (close == SIZE_MAX) return 0;
-    if (open_out) *open_out = open;
-    if (close_out) *close_out = close;
     return 1;
 }
 
-void emit_factory_runtime(const IR *ir, const IRNode *call, Str *out) {
-    size_t open, close, i;
-    if (!find_call_close(ir, call, &open, &close)) {
-        append_token_bytes(ir, out, (size_t)call->first_tok, (size_t)call->last_tok);
-        return;
-    }
-
-    /* new stde::factory_find(name)() is CXXE syntax for a runtime factory. */
-    if (strcmp(call->qualified, "stde::factory_find") == 0 && call->first_tok > 0 &&
-        strcmp(ir->tokens.v[call->first_tok - 1].text, "new") == 0) {
-        size_t next = close + 1;
-        if (next + 1 < ir->tokens.n && strcmp(ir->tokens.v[next].text, "(") == 0 && strcmp(ir->tokens.v[next + 1].text, ")") == 0) {
-            str_put(out, "(cxxe_generated::register_all(), stde::factory_new(");
-            if (open + 1 <= close - 1) {
-                for (i = open + 1; i <= close - 1; ++i) {
-                    str_put(out, ir->tokens.v[i].trivia);
-                    str_put(out, ir->tokens.v[i].text);
-                }
-            }
-            str_put(out, "))");
-            return;
-        }
-    }
-
-    str_put(out, "(cxxe_generated::register_all(), ");
-    append_token_bytes(ir, out, (size_t)call->first_tok, (size_t)call->last_tok);
-    str_ch(out, ')');
+static int must_register(const IR *ir, const IRNode *n, int enums) {
+    if (n->kind == N_ENUM && enums && is_reachable_enum(ir, n)) return 1;
+    return !(n->flags & NF_EXTERNAL_DECL) && (n->flags & NF_REGISTERED);
 }
 
-void emit_get_member_runtime(const IR *ir, const IRNode *node, Str *out) {
-    size_t a = (size_t)node->first_tok, b = (size_t)node->last_tok, i;
-    if (!get_member_pattern(ir, node, NULL, NULL, NULL)) {
-        append_token_bytes(ir, out, a, b);
-        return;
-    }
-    for (i = a + 1; i + 3 <= b; ++i) {
-        if ((strcmp(ir->tokens.v[i].text, ".") == 0 || strcmp(ir->tokens.v[i].text, "->") == 0) &&
-            strcmp(ir->tokens.v[i + 1].text, "get_member") == 0 && strcmp(ir->tokens.v[i + 2].text, "(") == 0) {
-            size_t close = SIZE_MAX, j = i + 2;
-            int d = 0;
-            for (; j <= b; ++j) {
-                if (strcmp(ir->tokens.v[j].text, "(") == 0) d++;
-                else if (strcmp(ir->tokens.v[j].text, ")") == 0 && --d == 0) { close = j; break; }
-            }
-            if (close == SIZE_MAX) break;
-            str_put(out, "(cxxe_generated::register_all(), stde::get_member(");
-            append_token_bytes(ir, out, a, i - 1);
-            str_put(out, ", ");
-            append_token_bytes(ir, out, i + 3, close - 1);
-            str_put(out, "))");
-            if (close + 1 <= b) append_token_bytes(ir, out, close + 1, b);
-            return;
+char *registry_namespace(const IR *ir) {
+    size_t i;
+    int enums = uses_enum_functions(ir);
+    uint32_t hash = 2166136261u; /* FNV-1a of the source: unique per file, reproducible */
+    char buf[64];
+    for (i = 0; i < ir->node_count; ++i) if (must_register(ir, &ir->nodes[i], enums)) break;
+    if (i == ir->node_count) return NULL;
+    for (i = 0; i < ir->source_size; ++i) hash = (hash ^ ir->source[i]) * 16777619u;
+    snprintf(buf, sizeof(buf), "cxxe_generated_%08" PRIx32, hash);
+    return xstrdup0(buf);
+}
+
+/* ------------------------------------------------------------------------- */
+/* Registration code                                                          */
+/* ------------------------------------------------------------------------- */
+
+static void emit_field(Emit *e, const char *type, const IRNode *f) {
+    putf(e, ".expose_field(\"%s\", [](void* self) -> stde::DynamicValue { return stde::detail::read_field(static_cast<%s*>(self)->%s); }", f->name, type, f->name);
+    if (!(f->type && strstr(f->type, "const") && !strchr(f->type, '*')) && !(f->flags & NF_ARRAY))
+        putf(e, ", [](void* self, const std::any& value) { stde::detail::write_field(static_cast<%s*>(self)->%s, value); }", type, f->name);
+    put(e, ")");
+}
+
+/* A property is read and written through its accessors. */
+static void emit_property_member(Emit *e, const char *type, const IRNode *p) {
+    int has_get = property_has_get(e->ir, p), computed = (p->flags & NF_PROPERTY_COMPUTED) != 0;
+    if (computed && !has_get) ir_die_at(e->ir, p->first_tok, "@exposed property '%s' needs a getter", p->name);
+    putf(e, ".expose_field(\"%s\", [](void* self) -> stde::DynamicValue { return stde::detail::read_field(static_cast<%s*>(self)->%s%s%s); }", p->name, type,
+         has_get ? "get_" : "", p->name, has_get ? "()" : "");
+    if (property_has_set(e->ir, p))
+        putf(e, ", [](void* self, const std::any& value) { auto* object = static_cast<%s*>(self); object->set_%s(stde::detail::any_to<std::decay_t<decltype(object->%s%s%s)>>(value)); }",
+             type, p->name, has_get ? "get_" : "", p->name, has_get ? "()" : "");
+    put(e, ")");
+}
+
+/* "operator+" for operators, the name otherwise. */
+static char *method_name(const IR *ir, const IRNode *m) {
+    size_t i = (size_t)m->tok_a;
+    Str s;
+    if (m->kind != N_OPERATOR_FUNCTION) return xstrdup0(m->name);
+    while (i > m->first_tok && !tok_is(&ir->tokens, i, "operator")) i--;
+    str_init(&s);
+    for (; i < (size_t)m->tok_a; ++i) str_put(&s, tok_text(&ir->tokens, i));
+    return str_take(&s);
+}
+
+/* One invoker per accepted number of arguments: default values are applied by
+   the C++ call. */
+static void emit_method(Emit *e, const char *type, const IRNode *m) {
+    const IR *ir = e->ir;
+    size_t total = count_children(ir, m, N_PARAM_DECL), required = total, k, count;
+    char *name = method_name(ir, m);
+    while (required && (ir->nodes[nth_child(ir, m, N_PARAM_DECL, required - 1)].flags & NF_PARAM_HAS_DEFAULT)) required--;
+    for (count = required; count <= total; ++count) {
+        putf(e, ".expose_method(\"%s\", %zu, [](void* self, const std::vector<std::any>& args) -> stde::DynamicValue { (void)args; auto* object = static_cast<%s*>(self); ", name, count, type);
+        for (k = 0; k < count; ++k) {
+            const IRNode *p = &ir->nodes[nth_child(ir, m, N_PARAM_DECL, k)];
+            Str pt;
+            if (!p->type || !*p->type || strstr(p->type, "...") || strstr(p->type, "auto")) ir_die_at(ir, p->first_tok, "@exposed method '%s' has a parameter that cannot be passed at run time", name);
+            str_init(&pt);
+            str_put(&pt, p->type);
+            str_trim_ascii(&pt);
+            putf(e, "stde::detail::Argument<%s%s> a%zu(args[%zu]); ", !strcmp(pt.data, "dynamic") ? "stde::DynamicValue" : pt.data, p->flags & NF_ARRAY ? "*" : "", k, k);
+            str_free(&pt);
         }
+        put(e, "return stde::detail::call([&]() -> decltype(auto) { return object->");
+        put(e, name);
+        put(e, "(");
+        for (k = 0; k < count; ++k) putf(e, "%sa%zu.get()", k ? ", " : "", k);
+        put(e, "); }); })");
     }
-    append_token_bytes(ir, out, a, b);
+    free(name);
+}
+
+/* Public bases, so that inherited members are found and Base* results are
+   accepted. The runtime ignores the bases that are not registered. */
+static void emit_bases(Emit *e, const IRNode *cls) {
+    const char *t = cls->type;
+    while (t && *t) {
+        const char *p = t, *end, *leaf;
+        int depth = 0, is_public = cls->kind != N_CLASS;
+        while (*p && (depth || *p != ',')) { if (*p == '<' || *p == '(') depth++; else if (*p == '>' || *p == ')') depth--; p++; }
+        for (;;) {
+            while (isspace((unsigned char)*t)) t++;
+            if (!strncmp(t, "public ", 7)) { is_public = 1; t += 7; }
+            else if (!strncmp(t, "protected ", 10)) { is_public = 0; t += 10; }
+            else if (!strncmp(t, "private ", 8)) { is_public = 0; t += 8; }
+            else if (!strncmp(t, "virtual ", 8)) t += 8;
+            else break;
+        }
+        /* `other::Base<int>` is also reachable as Derived::Base (injected
+           class name), whatever the namespace of either class. */
+        for (end = t; end < p && *end != '<'; ++end) {}
+        while (end > t && isspace((unsigned char)end[-1])) end--;
+        for (leaf = end; leaf > t && leaf[-1] != ':'; --leaf) {}
+        if (is_public) {
+            putf(e, ".base<%s::", cls->qualified);
+            str_putn(e->out, leaf, (size_t)(end - leaf));
+            put(e, ">()");
+        }
+        t = *p ? p + 1 : p;
+    }
+}
+
+static void emit_class(Emit *e, const IRNode *cls) {
+    int64_t c, f;
+    putf(e, "stde::register_class<%s>(\"%s\")", cls->qualified, cls->qualified);
+    emit_bases(e, cls);
+    for (c = cls->first_child; c >= 0; c = e->ir->nodes[c].next_sibling) {
+        const IRNode *m = &e->ir->nodes[c];
+        const IRNode *prop = NULL;
+        if (!(m->flags & NF_EXPOSED)) continue;
+        if (m->kind == N_METHOD || m->kind == N_OPERATOR_FUNCTION) { emit_method(e, cls->qualified, m); continue; }
+        if (m->kind == N_PROPERTY) prop = m;
+        else for (f = cls->first_child; f >= 0; f = e->ir->nodes[f].next_sibling)
+            if (e->ir->nodes[f].kind == N_PROPERTY && !strcmp(e->ir->nodes[f].name, m->name)) prop = &e->ir->nodes[f];
+        if (prop && (prop->flags & NF_ACCESS_MASK) == NF_ACCESS_PUBLIC) emit_property_member(e, cls->qualified, prop);
+        else emit_field(e, cls->qualified, m);
+    }
+    put(e, "; ");
+}
+
+static void emit_enum(Emit *e, const IRNode *en) {
+    int64_t c;
+    putf(e, "stde::register_enum<%s>(\"%s\")", en->qualified, en->qualified);
+    for (c = en->first_child; c >= 0; c = e->ir->nodes[c].next_sibling)
+        if (e->ir->nodes[c].kind == N_ENUMERATOR) putf(e, ".value(\"%s\", %s::%s)", e->ir->nodes[c].name, en->qualified, e->ir->nodes[c].name);
+    put(e, "; ");
+}
+
+void emit_registry(Emit *e) {
+    size_t i;
+    int enums = uses_enum_functions(e->ir);
+    putf(e, "\nnamespace %s { static void register_all() { static const bool done = [] { ", e->registry);
+    for (i = 0; i < e->ir->node_count; ++i) {
+        const IRNode *n = &e->ir->nodes[i];
+        if (!must_register(e->ir, n, enums)) continue;
+        if (n->kind == N_ENUM) emit_enum(e, n); else emit_class(e, n);
+    }
+    put(e, "return true; }(); (void)done; }\n[[maybe_unused]] static const bool registered = (register_all(), true); }\n");
+}
+
+/* ------------------------------------------------------------------------- */
+/* Factory and member access                                                  */
+/* ------------------------------------------------------------------------- */
+
+int is_factory_call(const IRNode *n) {
+    return n->kind == N_FUNC_CALL && n->qualified &&
+           (!strcmp(n->qualified, "stde::factory_new") || !strcmp(n->qualified, "stde::factory_find") || !strcmp(n->qualified, "stde::factory_unique"));
+}
+
+/* Types of this file may be used before static initialisation reached them. */
+static void open_registered(Emit *e) {
+    e->needs_runtime = 1;
+    if (e->registry) putf(e, "(%s::register_all(), ", e->registry);
+}
+
+void emit_factory_call(Emit *e, const IRNode *node) {
+    size_t open = (size_t)node->tok_a, close = (size_t)node->tok_b;
+    open_registered(e);
+    /* `new stde::factory_find("A")()` creates an instance */
+    if (node->last_tok > node->tok_b) put(e, "stde::factory_new(");
+    else emit_range(e, (size_t)node->first_tok, open);
+    if (close > open + 1) { put_trivia(e, open + 1); emit_range(e, open + 1, close - 1); }
+    put(e, e->registry ? "))" : ")");
+}
+
+void emit_get_member(Emit *e, const IRNode *node) {
+    size_t sep = (size_t)node->tok_a, open = (size_t)node->tok_b, close = (size_t)node->last_tok, first = (size_t)node->first_tok;
+    open_registered(e);
+    put(e, tok_is(&e->ir->tokens, sep, ".") ? "stde::get_member(" : "stde::detail::get_member_through(");
+    if (tok_is(&e->ir->tokens, sep, "?->")) put(e, "cxxe_p");
+    else {
+        if (first > 0 && tok_is(&e->ir->tokens, first - 1, "?->")) put(e, "cxxe_p->");
+        emit_range(e, first, sep - 1);
+    }
+    put(e, ", ");
+    emit_range(e, open + 1, close - 1);
+    put(e, e->registry ? "))" : ")");
 }
