@@ -1,0 +1,114 @@
+// spawn, parallel, parallel for and lock.
+#include "check.hpp"
+#include <atomic>
+#include <chrono>
+#include <memory>
+#include <mutex>
+#include <numeric>
+#include <stdexcept>
+#include <string>
+#include <thread>
+#include <vector>
+
+int add(int a, int b = 1) { return a * 10 + b; }
+int fibonacci(int n) {
+    if (n < 2) return n;
+    auto left = spawn fibonacci(n - 1); // thousands of tasks waiting for one another
+    int right = fibonacci(n - 2);
+    return left.get() + right;
+}
+std::string join(std::string a, const std::string& b) { return a + b; }
+void fail(int n) { if (n == 7) throw std::runtime_error("seven"); }
+void append(std::vector<int>& v, std::mutex& mutex, int n) { lock (mutex) { v.push_back(n); } }
+struct Counter {
+    std::atomic<int> value{0};
+    int bump(int by) { return value += by; }
+    int from_member() { auto t = spawn { return bump(2); }; return t.get(); }
+};
+template <class T> T twice(T v) { auto t = spawn std::plus<T>()(v, v); return t.get(); }
+
+int main() {
+    // calls: the arguments are copied when the task starts
+    int x = 4;
+    auto t = spawn add(x, 2);
+    x = 9;
+    CHECK(t.get() == 42 && !t.valid());
+    auto named = spawn add(b=3, a=x);
+    auto defaults = spawn add(a=5);
+    CHECK(named.get() == 93 && defaults.get() == 51);
+    std::string text = "ab";
+    CHECK((spawn join(text, b="c")).get() == "abc" && twice(4) == 8);
+    auto owned = spawn [](std::unique_ptr<int> p) { return *p; }(std::make_unique<int>(6));
+    CHECK(owned.get() == 6);
+    CHECK(fibonacci(18) == 2584);
+    Counter counter;
+    auto method = spawn counter.bump(3);
+    CHECK(method.get() == 3 && counter.from_member() == 5);
+
+    // blocks see the variables around them; loop variables are copied
+    std::vector<stde::Task<int>> tasks;
+    for (int i = 0; i < 20; ++i) tasks.push_back(spawn { std::this_thread::yield(); return i * i; });
+    int total = 0;
+    for (auto& task : tasks) total += task.get();
+    CHECK(total == 2470);
+    int local = 1;
+    auto block = spawn [local, &total] { total = 5; return local; };
+    CHECK(block.get() == 1 && total == 5);
+
+    // errors
+    auto bad = spawn fail(7);
+    CHECK_THROWS(std::runtime_error, bad.get());
+    { auto ignored = spawn fail(7); } // the destructor only waits
+
+    // groups
+    std::vector<int> values;
+    std::mutex mutex;
+    parallel {
+        spawn append(std::ref(values), mutex, 1);
+        for (int i = 2; i < 5; ++i) spawn append(std::ref(values), mutex=mutex, n=i);
+        spawn { lock (mutex) { values.push_back(100); } }
+        if (x > 100) spawn fail(7);
+    }
+    CHECK(std::accumulate(values.begin(), values.end(), 0) == 110);
+    auto failing = [] { parallel { spawn fail(7); spawn fail(1); } };
+    CHECK_THROWS(std::runtime_error, failing());
+    auto leaving = [&] {
+        parallel {
+            std::string kept(1000, 'k'); // used by the task: must outlive it
+            spawn { std::this_thread::sleep_for(std::chrono::milliseconds(20)); total = (int)kept.size(); }
+            throw 1;
+        }
+    };
+    CHECK_THROWS(int, leaving());
+    CHECK(total == 1000);
+
+    // loops
+    std::vector<int> out(1000);
+    parallel for (int i = 0; i < 1000; ++i) {
+        if (i % 2) continue;
+        out[i] = i;
+    }
+    CHECK(std::accumulate(out.begin(), out.end(), 0) == 249500);
+    parallel for (auto& v : out) v = 1;
+    CHECK(std::accumulate(out.begin(), out.end(), 0) == 1000);
+    std::atomic<long> sum{0};
+    parallel for (std::size_t i = 0; i < out.size(); i += 3) sum += (long)i;
+    CHECK(sum == 333 * 334 / 2 * 3);
+    sum = 0;
+    parallel for (auto i = 10; i >= 1; --i) { sum += i; }
+    CHECK(sum == 55);
+    parallel for (int i = 5; i < 5; ++i) sum = 0;
+    parallel for (int i = 0; i < 4; ++i) { parallel for (int j = 0; j < 4; ++j) sum += i * j; }
+    CHECK(sum == 55 + 36);
+    auto throwing = [] { parallel for (int i = 0; i < 100; ++i) fail(i); };
+    CHECK_THROWS(std::runtime_error, throwing());
+
+    // several mutexes, and the words used as names
+    std::mutex second;
+    lock (mutex, second) { ++x; }
+    int spawn = 1, parallel = 2;
+    auto lock = [](int v) { return v; };
+    spawn = parallel + lock(3);
+    CHECK(spawn == 5 && x == 10);
+    return 0;
+}
