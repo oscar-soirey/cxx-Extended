@@ -54,6 +54,8 @@ static char *property_type(const IR *ir, const IRNode *prop) {
     return str_take(&o);
 }
 
+/* get { ... } -> T get_x() const { ... }, set { ... } -> void set_x(T
+   cxxe_value) { ... } */
 static void emit_accessor(Emit *e, const IRNode *prop, const IRNode *block, const char *type, const char *attributes) {
     int setter = block->kind == N_PROPERTY_SET;
     put_trivia(e, (size_t)block->first_tok);
@@ -69,6 +71,8 @@ static void emit_accessor(Emit *e, const IRNode *prop, const IRNode *block, cons
     e->in_setter = 0;
 }
 
+/* The accessors replace the property where it was written, so they have its
+   access (public, private). */
 void emit_property(Emit *e, const IRNode *prop) {
     char *type = property_type(e->ir, prop), *attributes = property_attributes(e, prop);
     int64_t c;
@@ -97,6 +101,8 @@ typedef struct {
     int read_directly; /* wraps a variable and has no getter */
 } Access;
 
+/* Can the object be written twice in the generated code? Only names and
+   members: a call would run twice. */
 static int is_simple_object(const TokenVec *tv, size_t a, size_t b) {
     size_t i;
     for (i = a; i <= b; ++i)
@@ -104,6 +110,7 @@ static int is_simple_object(const TokenVec *tv, size_t a, size_t b) {
     return 1;
 }
 
+/* a + b + c, in a new string. */
 static char *join3(const char *a, const char *b, const char *c) {
     Str s;
     str_init(&s);
@@ -179,6 +186,8 @@ static void emit_maybe(Emit *e, const Access *x, NodeKind kind, int postfix, con
     putf(e, "; }, [](auto&& cxxe_o) -> decltype(auto) { return %scxxe_o%s%s%s; }, %s)", postfix ? "" : op_text, s, n, postfix ? op_text : "", x->object);
 }
 
+/* Prepares the pieces of `object.name op value`, then lets emit_known or
+   emit_maybe write them, according to what cxxe knows of the object. */
 void emit_property_operation(Emit *e, const IRNode *node) {
     const TokenVec *tv = &e->ir->tokens;
     size_t sep = (size_t)node->tok_a, first = (size_t)node->first_tok, name = sep + 1;
