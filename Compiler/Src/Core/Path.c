@@ -14,6 +14,9 @@
 #else
 #include <limits.h>
 #include <unistd.h>
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
 #endif
 
 char *g_cxxe_executable_dir = NULL;
@@ -35,7 +38,14 @@ char *cxxe_executable_dir0(const char *argv0) {
     }
 #else
     {
+#ifdef __APPLE__
+        char found[8192];
+        uint32_t size = sizeof(found);
+        /* follow a symbolic link such as /usr/local/bin/cxxe */
+        ssize_t len = _NSGetExecutablePath(found, &size) == 0 && realpath(found, buf) ? (ssize_t)strlen(buf) : -1;
+#else
         ssize_t len = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
+#endif
         if (len > 0) {
             buf[len] = 0;
             {
@@ -81,12 +91,20 @@ char *path_join0(const char *dir, const char *name) {
 }
 
 char *normalize_path0(const char *path) {
-    Str out; size_t i = 0, n = strlen(path); int absolute = 0;
+    Str out; size_t i = 0, n = strlen(path); int absolute = 0, drive;
     char **parts = NULL; size_t pn = 0, pc = 0;
     char *tmp = xstrdup0(path), *p = tmp;
     str_init(&out);
     for (i = 0; i < n; ++i) if (tmp[i] == '\\') tmp[i] = '/';
-    if (tmp[0] == '/' || (isalpha((unsigned char)tmp[0]) && tmp[1] == ':' && tmp[2] == '/')) absolute = 1;
+    drive = isalpha((unsigned char)tmp[0]) && tmp[1] == ':';
+    if (drive) { str_ch(&out, tmp[0]); str_ch(&out, ':'); p += 2; }
+    if (*p == '/') {
+        absolute = 1;
+#ifdef _WIN32
+        if (!drive && p[1] == '/') str_ch(&out, '/'); /* //server/share */
+#endif
+        str_ch(&out, '/');
+    }
     while (*p) {
         char *start;
         while (*p == '/') p++;
@@ -106,17 +124,13 @@ char *normalize_path0(const char *path) {
         if (pn == pc) { pc = pc ? pc * 2 : 8; parts = (char **)xrealloc(parts, pc * sizeof(*parts)); }
         parts[pn++] = xstrdup0(start);
     }
-    if (isalpha((unsigned char)tmp[0]) && tmp[1] == ':') {
-        str_ch(&out, tmp[0]); str_ch(&out, ':');
-        if (absolute) str_ch(&out, '/');
-    } else if (absolute) str_ch(&out, '/');
     for (i = 0; i < pn; ++i) {
         if (i) str_ch(&out, '/');
         str_put(&out, parts[i]);
         free(parts[i]);
     }
     free(parts); free(tmp);
-    if (out.len == 0) str_put(&out, absolute ? "/" : ".");
+    if (out.len == 0) str_put(&out, ".");
     return str_take(&out);
 }
 
