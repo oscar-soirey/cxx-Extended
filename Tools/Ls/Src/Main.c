@@ -70,6 +70,8 @@ static void reanalyze_all(LsServer *s) {
     for (i = 0; i < s->doc_n; ++i) { analyze_document(s, s->docs[i]); publish_diagnostics(s, s->docs[i]); }
 }
 
+/* Executes one message: a request, which expects an answer, or a
+   notification. */
 static void handle(LsServer *s, const Json *msg, int *running) {
     const char *method = json_str(msg, "method");
     const Json *id = json_get(msg, "id");
@@ -179,6 +181,7 @@ done:
     str_free(&r);
 }
 
+/* Reads messages on the standard input until `exit`. */
 int main(int argc, char **argv) {
     LsServer server;
     int running = 1;
