@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <functional>
+#include <iterator>
 #include <memory>
 #include <mutex>
 #include <new>
@@ -1033,6 +1034,127 @@ inline std::vector<std::string> member_names(std::string_view class_name) {
     visit(*factory_find(class_name));
     return out;
 }
+
+// ---------------------------------------------------------------------------
+// safe code
+// ---------------------------------------------------------------------------
+
+/// Invalid memory access prevented by a check of safe code.
+class SafetyError : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
+};
+
+namespace detail {
+
+[[noreturn]] inline void safety_failure(const std::string& what, const char* file, int line) {
+    throw SafetyError("CXXE: " + what + " (" + file + ":" + std::to_string(line) + ")");
+}
+
+template <class T>
+inline constexpr bool never = false;
+
+template <class T, class = void>
+struct has_size : std::false_type {};
+template <class T>
+struct has_size<T, std::void_t<decltype(std::declval<const T&>().size())>> : std::true_type {};
+
+template <class T, class = void>
+struct has_key : std::false_type {};
+template <class T>
+struct has_key<T, std::void_t<typename T::key_type>> : std::true_type {};
+
+template <class T, class = void>
+struct has_empty : std::false_type {};
+template <class T>
+struct has_empty<T, std::void_t<decltype(static_cast<bool>(std::declval<const T&>().empty()))>> : std::true_type {};
+
+template <class T, class = void>
+struct is_iterator : std::false_type {};
+template <class T>
+struct is_iterator<T, std::void_t<typename std::iterator_traits<T>::iterator_category>> : std::bool_constant<!std::is_pointer_v<T>> {};
+
+template <class T>
+struct is_owner : std::false_type {};
+template <class T, class D>
+struct is_owner<std::unique_ptr<T, D>> : std::true_type {};
+template <class T>
+struct is_owner<std::shared_ptr<T>> : std::true_type {};
+template <class T>
+struct is_owner<std::optional<T>> : std::true_type {};
+
+/// Pointers and iterators: what can be moved out of its object by arithmetic.
+template <class T>
+inline constexpr bool is_position = std::is_pointer_v<std::decay_t<T>> || is_iterator<std::decay_t<T>>::value;
+
+template <class I>
+constexpr void check_index(const I& index, std::size_t size, const char* file, int line) {
+    if constexpr (std::is_signed_v<I>) {
+        if (index < 0) safety_failure("index " + std::to_string(index) + " is negative", file, line);
+    }
+    if (static_cast<std::size_t>(index) >= size)
+        safety_failure("index " + std::to_string(index) + " is out of range (size " + std::to_string(size) + ")", file, line);
+}
+
+/// container[index]. Containers with a size are checked; maps and other
+/// classes keep their own behaviour.
+template <class C, class I>
+constexpr decltype(auto) at(C&& container, I&& index, const char* file, int line) {
+    using T = remove_cvref_t<C>;
+    using Index = remove_cvref_t<I>;
+    if constexpr (std::is_array_v<T>) check_index(+index, std::extent_v<T>, file, line);
+    else if constexpr (std::is_pointer_v<T>)
+        static_assert(never<C>, "safe: a raw pointer cannot be indexed, its size is not known. Use std::span, std::vector or std::array");
+    else if constexpr (is_iterator<T>::value) static_assert(never<C>, "safe: an iterator cannot be indexed. Index the container");
+    else if constexpr (has_size<T>::value && !has_key<T>::value && (std::is_integral_v<Index> || (std::is_enum_v<Index> && std::is_convertible_v<Index, int>)))
+        check_index(+index, container.size(), file, line);
+    return std::forward<C>(container)[std::forward<I>(index)];
+}
+
+/// Pointer about to be dereferenced.
+template <class P>
+constexpr P&& not_null(P&& pointer, const char* file, int line) {
+    using T = std::decay_t<P>;
+    static_assert(!is_iterator<T>::value, "safe: an iterator cannot be checked. Use a range-based for, an index or an unsafe block");
+    if constexpr (std::is_pointer_v<T> || is_owner<T>::value) {
+        if (!pointer) safety_failure("null pointer or empty optional", file, line);
+    }
+    return std::forward<P>(pointer);
+}
+
+/// Container about to be asked for its first or last element.
+template <class C>
+constexpr C&& not_empty(C&& container, const char* file, int line) {
+    if constexpr (has_empty<remove_cvref_t<C>>::value) {
+        if (container.empty()) safety_failure("the container is empty", file, line);
+    }
+    return std::forward<C>(container);
+}
+
+/// Operand of ++, --, += or -=.
+template <class T>
+constexpr T&& not_pointer(T&& value) {
+    static_assert(!is_position<T>, "safe: arithmetic on pointers and iterators is not allowed. Use an index, std::span or an unsafe block");
+    return std::forward<T>(value);
+}
+
+/// Left operand of + or -, whose right operand is an R.
+template <class R, class L>
+constexpr L&& safe_operand(L&& left) {
+    static_assert(!(is_position<L> && std::is_integral_v<remove_cvref_t<R>>) && !(std::is_integral_v<remove_cvref_t<L>> && is_position<R>),
+                  "safe: arithmetic on pointers and iterators is not allowed. Use an index, std::span or an unsafe block");
+    return std::forward<L>(left);
+}
+
+/// Object a string_view or span is made from.
+template <class T>
+constexpr T&& not_temporary(T&& object) {
+    static_assert(std::is_lvalue_reference_v<T&&> || std::is_trivially_copyable_v<remove_cvref_t<T>>,
+                  "safe: this view would refer to a temporary object, destroyed at the end of the statement. Store the object first");
+    return std::forward<T>(object);
+}
+
+} // namespace detail
 
 } // namespace stde
 
