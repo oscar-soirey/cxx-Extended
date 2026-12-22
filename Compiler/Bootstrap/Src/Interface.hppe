@@ -1,0 +1,42 @@
+/*
+ * Bootstrap/Src/Interface.hppe
+ *
+ * The C parts of the compiler used by those written in C++Extended.
+ */
+
+#pragma once
+
+/* The system headers of Core/Common.h: they must not be read for the first time
+   inside extern "C". */
+#include <assert.h>
+#include <ctype.h>
+#include <errno.h>
+#include <inttypes.h>
+#include <setjmp.h>
+#include <stdarg.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <exception>
+
+extern "C" {
+#include "Core/Common.h"
+#include "Core/Memory.h"
+}
+
+namespace bootstrap {
+
+/* The C code cannot catch an exception: it must not cross this boundary.
+   Usage: @c_boundary on every function called from C. */
+auto @c_boundary() -> func(...) {
+    try {
+        return func(...);
+    } catch (const std::exception& error) {
+        die("internal error: %s", error.what());
+        std::abort(); /* die does not return */
+    }
+}
+
+} // namespace bootstrap
