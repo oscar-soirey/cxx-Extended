@@ -1,0 +1,15 @@
+#include <string>
+#include <vector>
+#include <memory>
+#include <utility>
+#include <functional>
+void by_value(std::vector<int> v);
+void by_reference(const std::vector<int>& v);
+struct Holder { std::vector<int> items; Holder(std::vector<int> v); };
+
+int main() {
+    own std::vector<int> data = {1, 2};
+    by_reference(data);
+    by_value(data); // error: 'data' is declared own and cannot be copied (by a parameter passed by value)
+    return 0;
+}

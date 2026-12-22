@@ -1,0 +1,5 @@
+int main() {
+    own int id = 3;
+    int other = id; // error: 'id' is declared own and cannot be copied (in a new variable)
+    return other;
+}

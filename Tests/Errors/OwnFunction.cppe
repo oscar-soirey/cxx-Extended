@@ -1,0 +1,1 @@
+own int f() { return 1; } // error: 'own' applies to variables, fields and parameters

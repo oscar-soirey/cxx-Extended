@@ -1,0 +1,16 @@
+#include <string>
+#include <vector>
+#include <memory>
+#include <utility>
+#include <functional>
+void by_value(std::vector<int> v);
+void by_reference(const std::vector<int>& v);
+struct Holder { std::vector<int> items; Holder(std::vector<int> v); };
+
+int main() {
+    own std::vector<int> data = {1, 2};
+    const int& first = data[0];
+    data.push_back(3);
+    int x = first; // error: 'first' may be invalid: it refers to 'data', which was modified on line 13
+    return 0;
+}
