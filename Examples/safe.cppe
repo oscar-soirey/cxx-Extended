@@ -1,0 +1,55 @@
+// Memory-safe code where it matters, ordinary C++ around it.
+
+#include <iostream>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
+
+// Everything in a safe function is checked: indexes and pointers when the
+// program runs, moves and references when it is translated.
+safe int parse_length(const std::vector<unsigned char>& packet) {
+    return packet[0] * 256 + packet[1];             // a short packet throws stde::SafetyError
+}
+
+safe class Inventory {
+    std::vector<std::unique_ptr<std::string>> items;
+    int capacity;                                   // starts at 0: nothing is left uninitialised
+public:
+    explicit Inventory(int capacity) : capacity(capacity) {}
+
+    bool add(std::unique_ptr<std::string> item) {
+        if ((int)items.size() >= capacity) return false;
+        items.push_back(std::move(item));
+        // return item->empty();                    error: 'item' is used after being moved
+        return true;
+    }
+    std::string_view name(int i) const { return *items[i]; }
+    std::string longest() const {
+        std::string best;
+        for (const auto& item : items) if (item->size() > best.size()) best = *item;
+        return best;
+        // const std::string& r = best; return r;   error if longest() returned a reference
+    }
+};
+
+int main() {
+    Inventory bag(2);
+    bag.add(std::make_unique<std::string>("rope"));
+    bag.add(std::make_unique<std::string>("lantern"));
+    std::cout << bag.longest() << " " << bag.name(0) << "\n";
+
+    try {
+        std::cout << parse_length({1}) << "\n";
+    } catch (const stde::SafetyError& e) {
+        std::cout << "rejected: " << std::string(e.what()).substr(6, 33) << "\n";
+    }
+
+    int table[3] = {1, 2, 3};
+    int sum = 0;
+    safe {                                          // or only a block
+        for (int i = 0; i < 3; ++i) sum += table[i];
+        unsafe { sum += *(table + 1); }             // the way out, easy to find in a review
+    }
+    std::cout << sum << "\n";
+}

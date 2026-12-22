@@ -14,6 +14,7 @@ cxxe run Examples/hello.cppe
 | [`decorators.cppe`](decorators.cppe) | custom, generic and stacked decorators |
 | [`reflection.cppe`](reflection.cppe) | `@register`, `@exposed`, objects created by name, enums |
 | [`settings.cppe`](settings.cppe) | `@serializable`, `<json>`, `<file>` |
+| [`safe.cppe`](safe.cppe) | `safe` and `unsafe` code |
 
 [`CMake/example`](../CMake/example) is a complete CMake project with headers
 and a library.
