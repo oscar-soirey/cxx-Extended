@@ -1,52 +1,60 @@
 /*
  * Cli/Cli.c
  *
- * Command line help and error reporting.
+ * Command line help and usage errors.
  */
 
 #include "Core/Common.h"
 #include "Cli/Cli.h"
 
 void print_version(void) {
-    printf("CXXE 0.1\n");
+    printf("CXXE " CXXE_VERSION "\n");
 }
 
 void usage(FILE *stream) {
-    fprintf(stream,
-        "CXXE 0.1 - C++ Extended Compiler - C++ source <-> CPIR converter\n"
+    fputs(
+        "CXXE " CXXE_VERSION " - C++Extended to C++ translator\n"
         "\n"
         "Usage:\n"
         "  cxxe [options] <command> [arguments]\n"
         "\n"
-        "Commands:\n"
-        "  parse <input.cpp> <output.cpir>    Parse C++ into CPIR\n"
-        "  emit <input.cpir> <output.cpp>     Generate C++ from CPIR\n"
-        "  roundtrip <input.cpp> <output.cpp> Parse then generate C++\n"
-        "  dump <input.cpir>                  Display CPIR information\n"
-        "  runtime export <directory>          Export cxxe_runtime.hpp/.cpp\n"
-        "  runtime header <output.hpp|->       Export only the runtime header\n"
-        "  runtime source <output.cpp|->       Export only the runtime source\n"
+        "Translation:\n"
+        "  translate <input.cppe> <output.cpp>  Generate C++ from C++Extended ('-' writes to stdout)\n"
+        "  check <input.cppe>...                Report errors without writing anything\n"
+        "\n"
+        "Programs (needs a C++ compiler: $CXX, g++ or clang++):\n"
+        "  build <sources...> [-o program]      Translate, compile and link\n"
+        "  run <source.cppe> [arguments...]     Build in a temporary directory, then run\n"
+        "\n"
+        "Runtime:\n"
+        "  runtime export <directory>           Write cxxe_runtime.hpp and cxxe_runtime.cpp\n"
+        "  runtime header <output.hpp|->        Write only the header\n"
+        "  runtime source <output.cpp|->        Write only the source\n"
+        "\n"
+        "Compiler development:\n"
+        "  parse <input.cppe> <output.cpir>     Save the intermediate representation\n"
+        "  emit <input.cpir> <output.cpp>       Generate C++ from it\n"
+        "  dump <input.cpir>                    Print it\n"
+        "  roundtrip <input> <output>           Former name of translate\n"
         "\n"
         "Options:\n"
-        "  -h, --help                         Show this help message\n"
-        "  -v, --version                      Show version\n"
-        "  -I <dir>                           Add an include search directory\n"
+        "  -I <dir>                             Add an include directory (repeatable)\n"
+        "  -std=<standard>                      C++ standard for build and run (default c++20)\n"
+        "  -h, --help                           Show this help\n"
+        "  -v, --version                        Show the version\n"
         "\n"
-        "Examples:\n"
-        "  cxxe parse main.cpp main.cpir\n"
-        "  cxxe emit main.cpir main.cpp\n"
-        "  cxxe roundtrip main.cpp generated.cpp\n"
-        "  cxxe dump main.cpir\n");
+        "Arguments of build after '--' are passed to the C++ compiler.\n",
+        stream);
 }
 
 int invalid_option(const char *arg) {
-    fprintf(stderr, "CXXE: error: invalid option '%s'\n", arg);
-    fprintf(stderr, "Try 'cxxe.exe --help' for more information.\n");
+    fprintf(stderr, "cxxe: error: invalid option '%s'\n", arg);
+    fprintf(stderr, "Try 'cxxe --help' for more information.\n");
     return 2;
 }
 
 int command_usage(const char *command) {
     fprintf(stderr, "cxxe: error: invalid arguments for command '%s'\n", command);
-    fprintf(stderr, "Try 'cxxe.exe --help' for more information.\n");
+    fprintf(stderr, "Try 'cxxe --help' for more information.\n");
     return 2;
 }
