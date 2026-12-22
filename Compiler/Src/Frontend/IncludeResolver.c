@@ -60,6 +60,8 @@ static void include_mark_visited(IncludeContext *ctx, const char *path) {
     ctx->visited[ctx->visited_n++] = xstrdup0(path);
 }
 
+/* Reads `#include "name"` or `<name>`. Returns 0 for another directive or a
+   macro. */
 static int parse_include_spec0(const char *raw, char **name_out, int *angled_out, int *next_out) {
     const char *kw = pp_keyword(raw), *q = raw, *e;
     if (name_out) *name_out = NULL;
@@ -88,6 +90,8 @@ static int parse_include_spec0(const char *raw, char **name_out, int *angled_out
     return 0; /* macro-expanded include: cannot resolve without a preprocessor */
 }
 
+/* Other files, such as .cpp or .def, are not read: their content is rarely
+   made of declarations. */
 static int header_extension_candidate0(const char *path) {
     const char *dot = strrchr(path, '.');
     if (!dot) return 1;
@@ -112,6 +116,8 @@ static char *find_header(const char *dir, const char *name) {
     return result;
 }
 
+/* Same order as a C++ compiler: directory of the file (for "x"), then the
+   include directories. */
 static char *resolve_include_path0(const char *current_file, const char *name, int angled, IncludeContext *ctx) {
     size_t i;
     char *dir, *found = NULL;
@@ -144,6 +150,8 @@ static int declaration_shape_kind(NodeKind k) {
 
 static int64_t clone_ir_subtree(IR *dst, const IR *src, int64_t src_id, int64_t parent, uint32_t extra_flags);
 
+/* Copies a declaration and its members, without the code of the functions.
+   The copy owns no token of the including file. */
 static int64_t clone_declaration_shape(IR *dst, const IR *src, int64_t src_id, int64_t parent) {
     const IRNode *orig = &src->nodes[src_id];
     int64_t n = ir_add_node(dst, orig->kind, UINT64_MAX, UINT64_MAX, parent);
@@ -166,6 +174,8 @@ static int64_t clone_declaration_shape(IR *dst, const IR *src, int64_t src_id, i
     return n;
 }
 
+/* Copies a whole subtree. Custom decorators need it: their body is emitted
+   in the including file. */
 static int64_t clone_ir_subtree(IR *dst, const IR *src, int64_t src_id, int64_t parent, uint32_t extra_flags) {
     const IRNode *orig = &src->nodes[src_id];
     int64_t n = ir_add_node(dst, orig->kind, UINT64_MAX, UINT64_MAX, parent);
@@ -195,6 +205,7 @@ static int importable_kind(NodeKind k) {
            k == N_USING_DECL || k == N_TYPEDEF;
 }
 
+/* Adds to dst the declarations of src that are not inside another one. */
 void import_declarations(IR *dst, const IR *src) {
     size_t i;
     for (i = 0; i < src->node_count; ++i) {
@@ -246,6 +257,8 @@ static void discover_one_include(IR *dst, const char *current_file, const char *
     free(resolved);
 }
 
+/* Follows the includes of a header. ctx remembers the visited files, which
+   also stops cycles. */
 static void discover_includes_recursive(IR *dst, const char *current_file, IncludeContext *ctx) {
     size_t i;
     for (i = 0; i < dst->node_count; ++i) {
