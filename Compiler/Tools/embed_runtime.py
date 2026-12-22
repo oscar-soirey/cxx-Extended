@@ -28,7 +28,7 @@ def c_line(text):
 
 def generate():
     out = HEADER
-    for symbol, name in (("CXXE_RUNTIME_HPP", "cxxe_runtime.hpp"), ("CXXE_RUNTIME_CPP", "cxxe_runtime.cpp")):
+    for symbol, name in (("CXXE_RUNTIME_HPP_LINES", "cxxe_runtime.hpp"), ("CXXE_RUNTIME_CPP_LINES", "cxxe_runtime.cpp")):
         # one string per line: compilers limit the length of a literal
         lines = (ROOT / "Runtime" / name).read_text(encoding="utf-8").splitlines()
         out += f"\nconst char *const {symbol}[] = {{\n" + "".join(map(c_line, lines)) + "    NULL\n};\n"

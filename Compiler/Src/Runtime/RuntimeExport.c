@@ -33,7 +33,7 @@ static int write_lines(const char *path, const char *const *lines) {
 }
 
 static int cxxe_runtime_emit_one(const char *kind, const char *output) {
-    const char *const *lines = strcmp(kind, "header") == 0 ? CXXE_RUNTIME_HPP : CXXE_RUNTIME_CPP;
+    const char *const *lines = strcmp(kind, "header") == 0 ? CXXE_RUNTIME_HPP_LINES : CXXE_RUNTIME_CPP_LINES;
     if (strcmp(output, "-") == 0) {
         for (; *lines; ++lines) if (fputs(*lines, stdout) < 0) return 0;
         return 1;
