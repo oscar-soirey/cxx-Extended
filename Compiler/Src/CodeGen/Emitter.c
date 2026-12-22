@@ -75,20 +75,25 @@ void add_insertion(Emit *e, size_t tok, char *text) {
 /* Node dispatch                                                              */
 /* ------------------------------------------------------------------------- */
 
-/* CXXE headers (.hppe) are translated to .hpp next to the generated sources,
-   so includes of them are redirected. */
-static int includes_cxxe_header(const IRNode *n) {
-    return n->kind == N_INCLUDE && n->value && strstr(n->value, ".hppe") != NULL;
+/* CXXE headers are translated next to the generated sources, so includes of
+   x.hppe and x.he are redirected to x.hpp and x.h. */
+static const char *cxxe_extension_end(const char *directive) {
+    const char *end = strpbrk(directive, "\"<"), *dot;
+    size_t n;
+    if (!end) return NULL;
+    end = strpbrk(end + 1, "\">");
+    if (!end) return NULL;
+    for (dot = end; dot > directive && *dot != '.' && *dot != '/'; --dot) {}
+    n = (size_t)(end - dot);
+    return (n == 5 && !strncmp(dot, ".hppe", 5)) || (n == 3 && !strncmp(dot, ".he", 3)) ? end : NULL;
 }
 
+static int includes_cxxe_header(const IRNode *n) { return n->kind == N_INCLUDE && n->value && cxxe_extension_end(n->value) != NULL; }
+
 static void emit_include(Emit *e, const IRNode *n) {
-    const char *t = tok_text(&e->ir->tokens, (size_t)n->first_tok), *hit;
-    while ((hit = strstr(t, ".hppe")) != NULL) {
-        str_putn(e->out, t, (size_t)(hit - t));
-        put(e, ".hpp");
-        t = hit + 5;
-    }
-    put(e, t);
+    const char *t = tok_text(&e->ir->tokens, (size_t)n->first_tok), *end = cxxe_extension_end(t);
+    str_putn(e->out, t, (size_t)(end - t - 1));
+    put(e, end);
 }
 
 static int has_emitter(const IR *ir, const IRNode *n) {
@@ -120,12 +125,12 @@ static void emit_node(Emit *e, const IRNode *n) {
     case N_NULL_SAFE: emit_null_safe(e, n, 0); break;
     case N_COALESCE: emit_coalesce(e, n); break;
     case N_INTERP_STRING: emit_interpolated_string(e, n); break;
+    case N_SAFE_CHECK: emit_safe_check(e, n); break;
     case N_PROPERTY_ACCESS: case N_ASSIGN_EXPR: case N_UNARY_EXPR: emit_property_operation(e, n); break;
     case N_FUNCTION: case N_METHOD: emit_decorated_function(e, n); break;
     case N_FUNC_CALL: if (is_factory_call(n)) emit_factory_call(e, n); else emit_named_call(e, n); break;
-    default: break; /* decorators: CXXE-only syntax disappears */
+    default: break; /* decorators, safe: CXXE-only syntax disappears */
     }
-    case N_SAFE_CHECK: emit_safe_check(e, n); break;
 }
 
 static const IR *g_sort_ir; /* qsort has no context argument */
@@ -135,14 +140,14 @@ static int compare_nodes(const void *pa, const void *pb) {
     const IRNode *a = &g_sort_ir->nodes[ia], *b = &g_sort_ir->nodes[ib];
     if (a->first_tok != b->first_tok) return a->first_tok < b->first_tok ? -1 : 1;
     if (a->last_tok != b->last_tok) return a->last_tok > b->last_tok ? -1 : 1; /* outermost first */
+    /* a check applies to the result of another construct on the same tokens */
+    if ((a->kind == N_SAFE_CHECK) != (b->kind == N_SAFE_CHECK)) return a->kind == N_SAFE_CHECK ? -1 : 1;
+    if (a->kind == N_SAFE_CHECK && a->aux != b->aux) return a->aux < b->aux ? -1 : 1;
     return ia < ib ? -1 : ia > ib;
 }
 
 void emit_init(Emit *e, const IR *ir, Str *out) {
     size_t i;
-    /* a check applies to the result of another construct on the same tokens */
-    if ((a->kind == N_SAFE_CHECK) != (b->kind == N_SAFE_CHECK)) return a->kind == N_SAFE_CHECK ? -1 : 1;
-    if (a->kind == N_SAFE_CHECK && a->aux != b->aux) return a->aux < b->aux ? -1 : 1;
     memset(e, 0, sizeof(*e));
     e->ir = ir;
     e->out = out;
@@ -236,11 +241,6 @@ static void copy_tokens(Emit *e, size_t a, size_t b) {
     if (!e->one_line) put_source(e, from, (size_t)tv->v[b].byte_end);
 }
 
-void emit_range(Emit *e, size_t a, size_t b) {
-    size_t cursor = a, k;
-    if (a > b || b >= e->ir->tokens.n) return;
-    for (k = first_node_from(e, a); k < e->order_n; ++k) {
-        const IRNode *n = &e->ir->nodes[e->order[k]];
 /* Emits the k-th node of e->order. */
 static void emit_ordered(Emit *e, size_t k) {
     const IRNode *n = &e->ir->nodes[e->order[k]];
@@ -251,15 +251,20 @@ static void emit_ordered(Emit *e, size_t k) {
     e->floor = floor;
 }
 
+void emit_range(Emit *e, size_t a, size_t b) {
+    size_t cursor = a, k;
+    if (a > b || b >= e->ir->tokens.n) return;
+    for (k = first_node_from(e, a); k < e->order_n; ++k) {
+        const IRNode *n = &e->ir->nodes[e->order[k]];
         size_t first = (size_t)n->first_tok, last = (size_t)n->last_tok;
         if (first > b) break;
         if (first < cursor || last > b) continue; /* inside a node already emitted, or wider than the range */
+        if (n->kind == N_SAFE_CHECK && (k < e->floor || e->no_checks)) continue;
         if (first > cursor) { copy_tokens(e, cursor, first - 1); put_trivia(e, first); }
         emit_ordered(e, k);
         cursor = last + 1;
         if (cursor <= b) put_trivia(e, cursor);
     }
-        if (n->kind == N_SAFE_CHECK && (k < e->floor || e->no_checks)) continue;
     if (cursor <= b) copy_tokens(e, cursor, b);
 }
 

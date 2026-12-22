@@ -95,31 +95,36 @@ static int header_extension_candidate0(const char *path) {
            strcmp(dot, ".hh") == 0 || strcmp(dot, ".hxx") == 0 || strcmp(dot, ".inl") == 0 || strcmp(dot, ".inc") == 0;
 }
 
+/* dir/name. When it does not exist, the C++Extended file it is generated from:
+   after x.hpp became x.hppe, `#include "x.hpp"` still works. */
+static char *find_header(const char *dir, const char *name) {
+    char *candidate = path_join0(dir, name), *result = NULL;
+    const char *dot = strrchr(name, '.');
+    if (file_exists0(candidate)) result = normalize_path0(candidate);
+    else if (dot && (!strcmp(dot, ".hpp") || !strcmp(dot, ".h"))) {
+        size_t n = strlen(candidate);
+        candidate = (char *)xrealloc(candidate, n + 2);
+        candidate[n] = 'e';
+        candidate[n + 1] = 0;
+        if (file_exists0(candidate)) result = normalize_path0(candidate);
+    }
+    free(candidate);
+    return result;
+}
+
 static char *resolve_include_path0(const char *current_file, const char *name, int angled, IncludeContext *ctx) {
     size_t i;
-    char *dir, *candidate;
+    char *dir, *found = NULL;
     if (!name || !*name) return NULL;
     dir = path_dirname0(current_file);
-    if (!angled) {
-        candidate = path_join0(dir, name);
-        if (file_exists0(candidate)) { char *r = normalize_path0(candidate); free(candidate); free(dir); return r; }
-        free(candidate);
-    }
-    for (i = 0; i < ctx->include_dir_n; ++i) {
-        candidate = path_join0(ctx->include_dirs[i], name);
-        if (file_exists0(candidate)) { char *r = normalize_path0(candidate); free(candidate); free(dir); return r; }
-        free(candidate);
-    }
-    if (angled) {
-        /* Project-local angle includes are useful in CXXE projects; allow the
-           current file directory as a final fallback without touching system
-           compiler search paths. */
-        candidate = path_join0(dir, name);
-        if (file_exists0(candidate)) { char *r = normalize_path0(candidate); free(candidate); free(dir); return r; }
-        free(candidate);
-    }
+    if (!angled) found = find_header(dir, name);
+    for (i = 0; !found && i < ctx->include_dir_n; ++i) found = find_header(ctx->include_dirs[i], name);
+    /* Project-local angle includes are useful in CXXE projects; allow the
+       current file directory as a final fallback without touching system
+       compiler search paths. */
+    if (!found && angled) found = find_header(dir, name);
     free(dir);
-    return NULL;
+    return found;
 }
 
 /* Node kinds that make up a declaration's shape. Expression nodes from
@@ -219,7 +224,7 @@ static void discover_one_include(IR *dst, const char *current_file, const char *
             /* Only CXXE headers must be found: the C++ compiler may know
                include directories that cxxe was not given. */
             const char *dot = strrchr(name, '.');
-            if (dot && strcmp(dot, ".hppe") == 0) ir_die_at(loc_ir, loc_tok, "cannot find include file \"%s\"", name);
+            if (dot && (!strcmp(dot, ".hppe") || !strcmp(dot, ".he"))) ir_die_at(loc_ir, loc_tok, "cannot find include file \"%s\"", name);
             if (warn_missing) ir_warn_at(loc_ir, loc_tok, "include file \"%s\" not found: its declarations are unknown to cxxe (add -I <dir>)", name);
         }
         free(name);
@@ -252,7 +257,7 @@ static void discover_includes_recursive(IR *dst, const char *current_file, Inclu
 
 /* Imports into `dst` the declarations of every header included by `scan`
    (transitively). Returns the number of imported top-level declarations. */
-size_t import_included_declarations(IR *dst, const IR *scan, const char *main_path,
+size_t import_included_declarations(IR *dst, IR *scan, const char *main_path,
                                     const char *const *include_dirs, size_t include_dir_n) {
     IncludeContext ctx;
     size_t i, before = dst->node_count;
@@ -273,6 +278,10 @@ size_t import_included_declarations(IR *dst, const IR *scan, const char *main_pa
         if ((n->kind != N_INCLUDE && n->kind != N_IMPORT) || !n->value) continue;
         discover_one_include(dst, main_path, n->value, &ctx, NULL, scan, n->first_tok, 1);
     }
+    scan->included = ctx.visited; /* the first one is the file itself */
+    scan->included_n = ctx.visited_n;
+    ctx.visited = NULL;
+    ctx.visited_n = 0;
     include_ctx_free(&ctx);
     return dst->node_count - before;
 }
