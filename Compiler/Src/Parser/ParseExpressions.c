@@ -340,6 +340,7 @@ void add_expr_nodes(Parser *p, int64_t parent, size_t a, size_t b) {
         }
         if (kind != TK_IDENTIFIER) continue;
         if (!strcmp(t, "match") && at_operand_start(tv, i) && parse_match(p, parent, i, b)) continue;
+        if ((!strcmp(t, "safe") || !strcmp(t, "unsafe")) && at_statement_start(tv, i) && parse_safe_block(p, parent, i, b)) continue;
         if (!strcmp(t, "defer") && at_statement_start(tv, i) && parse_defer(p, parent, i, b)) continue;
         if ((!strcmp(t, "struct") || !strcmp(t, "class") || !strcmp(t, "union")) && at_statement_start(tv, i)) {
             end = parse_class(p, i, b, parent, NULL);

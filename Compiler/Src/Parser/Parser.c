@@ -188,13 +188,16 @@ static size_t parse_item(Parser *p, size_t i, size_t b, int64_t parent, ClassSco
    first declaration is parsed and p->i receives its last token. */
 void parse_items(Parser *p, size_t a, size_t b, int64_t parent, ClassScope *cls) {
     size_t i = a;
+    int64_t safe = -1;
     int single = p->i == a;
     p->i = TOK_NONE;
     while (i <= b) {
         size_t e, pending = p->pending_decorator_n;
         int prefix = pk(p, i) == TK_PP || str_eq(pt(p, i), "[") || str_eq(pt(p, i), "export");
         if (str_eq(pt(p, i), "@")) { parse_decorator_sequence(p, &i, b); continue; }
+        if (safe < 0 && (safe = parse_safe_declaration(p, i, b, parent, cls)) >= 0) { i++; continue; }
         e = parse_item(p, i, b, parent, cls);
+        if (safe >= 0 && !prefix) { p->ir->nodes[safe].tok_b = e; safe = -1; }
         if (single && !prefix) { p->i = e; return; }
         /* A decorator only applies to the declaration right after it. */
         if (pending && p->pending_decorator_n && !prefix && !str_eq(pt(p, i), ";") &&

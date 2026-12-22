@@ -103,4 +103,10 @@ size_t parse_property(Parser *p, size_t a, size_t b, const ClassScope *cls);
 /* Parser.c */
 void parse_items(Parser *p, size_t a, size_t b, int64_t parent, ClassScope *cls);
 
+/* ParseSafe.c */
+/* `safe` or `unsafe` in front of the declaration at i + 1: returns its node,
+   whose tok_b must be set to the end of the declaration, or -1. */
+int64_t parse_safe_declaration(Parser *p, size_t i, size_t b, int64_t parent, const ClassScope *cls);
+int parse_safe_block(Parser *p, int64_t parent, size_t i, size_t b);
+
 #endif /* CXXE_PARSER_PARSER_INTERNAL_H */
