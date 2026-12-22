@@ -12,6 +12,7 @@ the runtime and executed (exit code 0 expected). Folders:
     SelfHost/Multi/   programs made of several files and .hppe headers
     Errors/     programs cxxe must reject: `// error: text` marks the line and
                 the expected message
+    ../Examples/  the examples of the documentation
     Superset/   plain C++ that must come out byte for byte
 
 Options: --cxx (default $CXX, g++), --std (default c++20), --sanitize.
@@ -152,13 +153,13 @@ def main():
     work.mkdir(parents=True, exist_ok=True)
     suite = Suite(options, work)
     tests = []
-    for pattern in ("Language/*.cppe", "Library/*.cppe", "SelfHost/Cases/*.cppe", "v0.2/examples/*.cppe"):
+    for pattern in ("Language/*.cppe", "Library/*.cppe", "SelfHost/Cases/*.cppe", "v0.2/examples/*.cppe", "../Examples/*.cppe"):
         tests += [(path, suite.program) for path in sorted(HERE.glob(pattern))]
     tests += [(path, suite.project) for path in sorted(HERE.glob("SelfHost/Multi/*/"))]
     for pattern in ("Errors/*.cppe", "SelfHost/Errors/*.cppe"):
         tests += [(path, suite.error) for path in sorted(HERE.glob(pattern))]
     tests += [(path, suite.superset) for path in sorted(HERE.glob("Superset/*.cpp"))]
-    names = {path: path.relative_to(HERE).as_posix() for path, _ in tests}
+    names = {path: path.resolve().relative_to(ROOT).as_posix() for path, _ in tests}
     if options.filter:
         tests = [t for t in tests if any(f in names[t[0]] for f in options.filter)]
 
@@ -170,7 +171,11 @@ def main():
                 future.result()
             except Failure as failure:
                 failed += 1
-                print(f"FAIL {names[futures[future]]}\n    {failure}", flush=True)
+                name = names[futures[future]]
+                print(f"FAIL {name}\n    {failure}", flush=True)
+                if os.environ.get("GITHUB_ACTIONS"):  # shown on the page of the run
+                    message = str(failure).replace("%", "%25").replace("\r", "").replace("\n", "%0A")
+                    print(f"::error file={name},title={name}::{message}", flush=True)
     print(f"== {len(tests) - failed} passed, {failed} failed")
     if not options.keep:
         shutil.rmtree(work, ignore_errors=True)
