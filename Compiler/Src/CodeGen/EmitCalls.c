@@ -10,6 +10,8 @@
 #include "Sema/Resolve.h"
 #include "Sema/TypeLookup.h"
 
+/* Value of one argument, where the call is written or, for a task, next to
+   it. */
 static void emit_argument(Emit *e, const IRNode *arg) {
     /* name = value: the value starts after the two first tokens */
     size_t first = (size_t)arg->first_tok + (arg->kind == N_NAMED_ARG ? 2 : 0), last = (size_t)arg->last_tok;
@@ -38,6 +40,9 @@ static void emit_call_unchanged(Emit *e, const IRNode *call) {
     emit_range(e, close, close);
 }
 
+/* Writes the arguments in the order of the parameters. A parameter that was
+   left out before a given one receives its default value explicitly, since
+   C++ only allows leaving out the last ones. */
 void emit_named_call(Emit *e, const IRNode *call) {
     const IR *ir = e->ir;
     NamedCallPlan plan;
