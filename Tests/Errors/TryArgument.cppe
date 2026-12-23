@@ -1,0 +1,6 @@
+#include <result>
+stde::Result<int> f();
+int g(int);
+stde::Result<int> h() {
+    return g(try f()); // error: 'try' must be the whole value of a statement
+}
