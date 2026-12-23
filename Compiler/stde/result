@@ -1,0 +1,175 @@
+// <result> - a value or an error, for functions that can fail.
+//
+//   stde::Result<int> parse(std::string_view text) {
+//       if (text.empty()) return stde::error("nothing to read");
+//       return 42;
+//   }
+//
+//   auto n = parse(text);
+//   if (n) use(*n); else std::cerr << n.error();
+//   int m = parse(text) ?? 0;                   // value by default
+//   int k = parse(text).value();                // throws stde::ResultError
+//
+// In a function that returns a Result, `try` gives the value or returns the
+// error:
+//
+//   stde::Result<int> twice(std::string_view text) {
+//       int n = try parse(text);
+//       return n * 2;
+//   }
+//
+// The compiler warns when a Result is ignored.
+
+#ifndef CXXE_STDE_RESULT
+#define CXXE_STDE_RESULT
+
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <type_traits>
+#include <utility>
+#include <variant>
+
+#include "cxxe_runtime.hpp"
+
+namespace stde {
+
+/// Thrown by value() on an error.
+class ResultError : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
+};
+
+/// Error to return from a function whose result is a Result.
+template <class E>
+auto error(E&& value) { return detail::Failure<std::decay_t<E>>{std::forward<E>(value)}; }
+
+template <class T, class E = std::string>
+class [[nodiscard]] Result {
+    static_assert(!std::is_reference_v<T> && !std::is_reference_v<E>, "a Result holds values: use a pointer or std::reference_wrapper");
+
+    std::variant<T, E> data_;
+
+    template <std::size_t Index, class V>
+    Result(std::in_place_index_t<Index> place, V&& value) : data_(place, std::forward<V>(value)) {}
+
+    void require() const {
+        if (ok()) return;
+        if constexpr (std::is_convertible_v<const E&, std::string_view>) throw ResultError(std::string(std::string_view(error())));
+        else throw ResultError("CXXE: value() called on a Result that holds an error");
+    }
+
+public:
+    using value_type = T;
+    using error_type = E;
+
+    template <class V = T, class = std::enable_if_t<std::is_constructible_v<T, V&&> && !std::is_same_v<std::decay_t<V>, Result>>>
+    Result(V&& value) : data_(std::in_place_index<0>, std::forward<V>(value)) {}
+
+    /// The Result that holds this error (see stde::error).
+    template <class V, class = std::enable_if_t<std::is_constructible_v<E, V&&>>>
+    static Result failure(V&& error) { return Result(std::in_place_index<1>, std::forward<V>(error)); }
+
+    bool ok() const noexcept { return data_.index() == 0; }
+    explicit operator bool() const noexcept { return ok(); }
+
+    T& value() & { require(); return std::get<0>(data_); }
+    const T& value() const& { require(); return std::get<0>(data_); }
+    T&& value() && { require(); return std::get<0>(std::move(data_)); }
+
+    /// Same as value(): the presence of a value is always verified.
+    T& operator*() & { return value(); }
+    const T& operator*() const& { return value(); }
+    T&& operator*() && { return std::move(*this).value(); }
+    T* operator->() { return &value(); }
+    const T* operator->() const { return &value(); }
+
+    /// Throws std::bad_variant_access when there is no error.
+    E& error() & { return std::get<1>(data_); }
+    const E& error() const& { return std::get<1>(data_); }
+    E&& error() && { return std::get<1>(std::move(data_)); }
+
+    template <class U>
+    T value_or(U&& other) const& { return ok() ? value() : static_cast<T>(std::forward<U>(other)); }
+    template <class U>
+    T value_or(U&& other) && { return ok() ? std::move(*this).value() : static_cast<T>(std::forward<U>(other)); }
+
+    /// Result of f(value), or the same error.
+    template <class F>
+    auto map(F&& f) const {
+        using R = std::decay_t<decltype(f(value()))>;
+        return ok() ? Result<R, E>(f(value())) : Result<R, E>::failure(error());
+    }
+    /// Same value, or the error f(error).
+    template <class F>
+    auto map_error(F&& f) const {
+        using R = std::decay_t<decltype(f(error()))>;
+        return ok() ? Result<T, R>(value()) : Result<T, R>::failure(f(error()));
+    }
+    /// f(value), which gives a Result itself, or the same error.
+    template <class F>
+    auto and_then(F&& f) const -> std::decay_t<decltype(f(value()))> {
+        if (ok()) return f(value());
+        return std::decay_t<decltype(f(value()))>::failure(error());
+    }
+
+    friend bool operator==(const Result& a, const Result& b) { return a.data_ == b.data_; }
+    friend bool operator!=(const Result& a, const Result& b) { return !(a == b); }
+};
+
+/// Success or an error, without a value.
+template <class E>
+class [[nodiscard]] Result<void, E> {
+    std::variant<std::monostate, E> data_;
+
+    template <class V>
+    Result(std::in_place_index_t<1> place, V&& value) : data_(place, std::forward<V>(value)) {}
+
+public:
+    using value_type = void;
+    using error_type = E;
+
+    Result() = default;
+    template <class V, class = std::enable_if_t<std::is_constructible_v<E, V&&>>>
+    static Result failure(V&& error) { return Result(std::in_place_index<1>, std::forward<V>(error)); }
+
+    bool ok() const noexcept { return data_.index() == 0; }
+    explicit operator bool() const noexcept { return ok(); }
+
+    void value() const {
+        if (ok()) return;
+        if constexpr (std::is_convertible_v<const E&, std::string_view>) throw ResultError(std::string(std::string_view(error())));
+        else throw ResultError("CXXE: value() called on a Result that holds an error");
+    }
+    void operator*() const { value(); }
+
+    E& error() & { return std::get<1>(data_); }
+    const E& error() const& { return std::get<1>(data_); }
+    E&& error() && { return std::get<1>(std::move(data_)); }
+
+    friend bool operator==(const Result& a, const Result& b) { return a.data_ == b.data_; }
+    friend bool operator!=(const Result& a, const Result& b) { return !(a == b); }
+};
+
+namespace detail {
+template <class T, class E>
+struct is_optional<::stde::Result<T, E>> : std::bool_constant<!std::is_void_v<T>> {};
+} // namespace detail
+
+/// f() as a Result: an exception becomes an error that holds its message.
+template <class F>
+auto attempt(F&& f) -> Result<std::decay_t<decltype(f())>> {
+    using R = Result<std::decay_t<decltype(f())>>;
+    try {
+        if constexpr (std::is_void_v<decltype(f())>) { f(); return R(); }
+        else return R(f());
+    } catch (const std::exception& e) {
+        return R::failure(std::string(e.what()));
+    } catch (...) {
+        return R::failure(std::string("unknown exception"));
+    }
+}
+
+} // namespace stde
+
+#endif // CXXE_STDE_RESULT
