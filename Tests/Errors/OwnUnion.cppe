@@ -1,0 +1,4 @@
+union U {
+    own int a; // error: 'own' cannot be used in a union
+    float b;
+};

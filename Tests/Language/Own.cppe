@@ -1,0 +1,128 @@
+// `own` variables: read, changed, moved and referred to, never copied.
+#include "check.hpp"
+#include <algorithm>
+#include <cstdio>
+#include <iostream>
+#include <map>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <type_traits>
+#include <vector>
+
+std::vector<int> numbers() { return {3, 1, 2}; }
+int total(const std::vector<int>& v) { int sum = 0; for (int x : v) sum += x; return sum; }
+struct IntView {
+    const std::vector<int>* items;
+    IntView(const std::vector<int>& v) : items(&v) {}
+    std::size_t size() const { return items->size(); }
+};
+int view_total(IntView v) { return total(*v.items); }
+void add_one(std::vector<int>& v) { v.push_back(1); }
+int consume(own std::vector<int> v) { v.push_back(10); return total(v); }
+std::size_t length(std::string_view text) { return text.size(); }
+int plus_one(int x) { return x + 1; }
+
+// fields: the class can be moved, not copied
+struct Message {
+    own std::string text;
+    int id = 0;
+};
+class Buffer {
+    own std::vector<int> data_;
+    own std::unique_ptr<int> extra;
+public:
+    explicit Buffer(own std::vector<int> data) : data_(std::move(data)) {}
+    const std::vector<int>& data() const { return data_; }
+    std::vector<int> release() { return std::move(data_); }
+    IntView view() const { return data_; }
+    std::size_t size() const { return data_.size(); }
+    bool same(const Buffer& other) const { return data_ == other.data_; }
+    int local() { std::vector<int> data_{1}; auto copy = data_; return (int)copy.size(); } // hides the field
+};
+static_assert(!std::is_copy_constructible_v<Message> && std::is_move_constructible_v<Message>);
+static_assert(!std::is_copy_assignable_v<Buffer> && std::is_move_assignable_v<Buffer>);
+
+own std::string global = "global";
+static own int counter = 0;
+
+own std::string build(bool big);
+
+std::string build(bool big) {
+    own std::string result = "small";
+    if (big) result = "big";
+    return result; // moved
+}
+
+template <class T>
+T passed(own T value) { return value; }
+
+struct View { const std::vector<int>& items; int own = 0; };
+
+int main() {
+    own std::vector<int> data = numbers();
+    std::sort(data.begin(), data.end());
+    data.push_back(4);
+    data[0] += 1;
+    CHECK(total(data) == 11 && view_total(data) == 11 && data.size() == 4);
+    add_one(data);
+
+    const std::vector<int>& reference = data;
+    std::vector<int>* pointer = &data;
+    IntView span = data;
+    IntView second(data);
+    CHECK(reference.size() == 5 && pointer->size() == 5 && span.size() == 5 && second.size() == 5);
+    int first = data[0], last = data.back();
+    CHECK(first == 2 && last == 1);
+    View view{data};
+    CHECK(view.items.size() == 5 && view.own == 0);
+
+    auto by_reference = [&] { return data.size(); };
+    auto by_name = [&data] { return data.size(); };
+    CHECK(by_reference() == 5 && by_name() == 5);
+    auto shadow = [](std::vector<int> data) { auto copy = data; return copy.size(); };
+    CHECK(shadow({1, 2}) == 2);
+    { std::string data = "x"; std::string copy = data; CHECK(copy == "x"); }
+
+    CHECK(consume(std::move(data)) == 22);
+    data = {1}; // usable again
+    CHECK(data.size() == 1);
+    auto taken = [data = std::move(data)] { auto copy = data; return copy.size(); };
+    CHECK(taken() == 1);
+
+    // conversions are not copies
+    own std::string text = "abc";
+    std::string_view same = text;
+    CHECK(length(text) == 3 && same == "abc" && $"{text}!" == "abc!");
+    own int small = 3;
+    long wide = small;
+    CHECK(wide == 3 && small + 1 == 4 && plus_one(small) == 4);
+    std::map<std::string, int> ages;
+    ages[text] = 4;
+    CHECK(ages.at(text) == 4 && ages.count(text) == 1);
+
+    own auto deduced = numbers();
+    own std::unique_ptr<int> value = std::make_unique<int>(5);
+    int copied = *value;
+    CHECK(deduced.size() == 3 && copied == 5);
+    CHECK(build(true) == "big" && passed(std::string("p")) == "p");
+    CHECK(global.size() == 6 && counter == 0);
+
+    Message message{id=2, text="hello"};
+    Message moved = std::move(message);
+    CHECK(moved.text == "hello" && moved.id == 2);
+    const std::string& body = moved.text;
+    CHECK(body == "hello");
+    Buffer a(numbers()), b(numbers());
+    CHECK(a.same(b) && a.data().size() == 3 && a.view().size() == 3 && a.local() == 1 && a.release().size() == 3);
+
+    for (own auto& name : std::vector<std::string>{"a", "b"}) CHECK(name.size() == 1);
+    if (own std::string part = text.substr(1); !part.empty()) CHECK(part == "bc");
+    own std::FILE* file = nullptr;
+    CHECK(!file);
+    // `own` is an ordinary name everywhere else
+    int own = 3;
+    own = own + 1;
+    CHECK(own == 4);
+    return 0;
+}

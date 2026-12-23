@@ -1,0 +1,14 @@
+#include <string>
+#include <vector>
+#include <memory>
+#include <utility>
+#include <functional>
+void by_value(std::vector<int> v);
+void by_reference(const std::vector<int>& v);
+struct Holder { std::vector<int> items; Holder(std::vector<int> v); };
+
+int main() {
+    own std::vector<int> data = {1, 2};
+    for (int i = 0; i < 2; ++i) by_value(std::move(data)); // error: 'data' is used after being moved
+    return 0;
+}

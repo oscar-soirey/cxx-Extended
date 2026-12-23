@@ -178,6 +178,8 @@
 <a href="#match">match</a>
 <a href="#null-safety">Null safety</a>
 <a href="#safe-code">Safe code</a>
+<a href="#own">own</a>
+<a href="#try-and-result">try and Result</a>
 <a href="#tasks">Tasks</a>
 <a href="#custom-decorators">Custom decorators</a>
 <a href="#reflection">Reflection</a>
@@ -200,11 +202,15 @@
 <a href="#specification-enums">Enums</a>
 <a href="#specification-serialization">Serialization</a>
 <a href="#specification-safe-code">Safe code</a>
+<a href="#specification-own">own</a>
+<a href="#try">try</a>
 <a href="#specification-tasks">Tasks</a>
 <a class="chapter" href="#standard-library">Standard library</a>
 <a href="#json">json</a>
 <a href="#text">text</a>
 <a href="#file">file</a>
+<a href="#result">result</a>
+<a href="#checked">checked</a>
 <a href="#event">event</a>
 <a href="#task">task</a>
 <a href="#channel">channel</a>
@@ -223,7 +229,7 @@
 
 <main>
   <h1 id="introduction">C++Extended (cxxe)</h1>
-  <p><strong>C++Extended</strong> is C++ with a few things it lacks: named arguments, properties, decorators, <code>defer</code>, pattern matching, null-safe access, string interpolation, reflection, JSON serialization, simple multithreading, and memory-safe code where you ask for it.</p>
+  <p><strong>C++Extended</strong> is C++ with a few things it lacks: named arguments, properties, decorators, <code>defer</code>, pattern matching, null-safe access, string interpolation, reflection, JSON serialization, simple multithreading, and safety inspired by Rust where you ask for it: checked memory accesses, single ownership, errors that cannot be forgotten.</p>
   <p>Its compiler, <code>cxxe</code>, translates <code>.cppe</code> files to standard C++17, which any C++ compiler then builds. It is a superset: all your C++ code remains valid, and comes out unchanged. A project can adopt it one file at a time.</p>
 <pre><code class="language-cpp">class Player {
 public:
@@ -560,7 +566,7 @@ double area(const Shape&amp; shape) {
 int main() {
     std::cout &lt;&lt; area(Square()) &lt;&lt; "\n"; // prints 4
 }</code></pre>
-<p>With <code>=&gt;</code>, <code>match</code> is an expression. <code>as</code> names the value when it is not a simple variable. When nothing matches, the expression throws <code>std::runtime_error</code>.</p>
+<p>With <code>=&gt;</code>, <code>match</code> is an expression. <code>as</code> names the value when it is not a simple variable.</p>
 <pre><code class="language-cpp">int roll() { return 6; }
 
 int main() {
@@ -571,6 +577,15 @@ int main() {
     };
     std::cout &lt;&lt; text &lt;&lt; "\n"; // prints win
 }</code></pre>
+<p>Without <code>default</code>, forgetting a value of an enum or a type of a <code>std::variant</code> is an error in an expression, and in the statements of <a href="#safe-code">safe code</a>:</p>
+<pre><code class="language-cpp">enum class Light { Red, Orange, Green };
+bool can_go(Light light) {
+    return match light {            // match does not handle Orange
+        case Light::Red =&gt; false;
+        case Light::Green =&gt; true;
+    };
+}</code></pre>
+<p>On other values, such as numbers, an expression without <code>default</code> throws <code>std::runtime_error</code> when nothing matches.</p>
 <p><code>break</code> and <code>continue</code> inside a case belong to the enclosing loop.</p>
 <h2 id="null-safety">Null safety</h2>
 <p><code>?-&gt;</code> accesses a member only when the pointer is not null. <code>??</code> gives a value to use instead.</p>
@@ -646,6 +661,74 @@ int main() {
 <p>Others are checked when the program runs, and throw <code>stde::SafetyError</code> with the file and line: indexes, null pointers and empty optionals that are dereferenced, <code>front()</code>, <code>back()</code> and <code>pop</code> on an empty container. Variables without an initialiser, and the numbers and pointers among the fields of a safe class, start at zero.</p>
 <p><code>safe</code> is written before a function, class, struct, namespace, lambda body or block. <code>unsafe</code> cancels it in the same places.</p>
 <p>This is not a proof like the one Rust gives. cxxe follows local variables, not the members of objects nor what the functions you call do with their arguments, and <code>safe</code> code can call ordinary C++. The exact rules are in the <a href="#specification-safe-code">specification</a>.</p>
+<h2 id="own">own</h2>
+<p><code>own</code> in front of a variable, a field or a parameter gives its value a single owner: it can be read, changed, moved and referred to, never copied. It works in ordinary code, without <code>safe</code>.</p>
+<pre><code class="language-cpp">#include &lt;numeric&gt;
+
+int total(const std::vector&lt;int&gt;&amp; v) { return std::accumulate(v.begin(), v.end(), 0); }
+std::vector&lt;int&gt; doubled(own std::vector&lt;int&gt; v) {    // takes the vector, not a copy
+    for (int&amp; x : v) x *= 2;
+    return v;                                         // moved out
+}
+
+int main() {
+    own std::vector&lt;int&gt; data = {1, 2, 3};
+    data.push_back(4);
+    std::cout &lt;&lt; total(data) &lt;&lt; "\n";                 // prints 10
+    std::vector&lt;int&gt; result = doubled(std::move(data));
+    std::cout &lt;&lt; result.back() &lt;&lt; "\n";               // prints 8
+}</code></pre>
+<pre><code class="language-cpp">void f(std::vector&lt;int&gt; v);
+void g() {
+    own std::vector&lt;int&gt; data = {1, 2, 3};
+    f(data);                // the parameter would be a copy
+}</code></pre>
+<pre><code class="language-cpp">void f(std::vector&lt;int&gt; v);
+void g() {
+    own std::vector&lt;int&gt; data = {1, 2, 3};
+    f(std::move(data));
+    data.push_back(1);      // used after being moved
+}</code></pre>
+<p>A class with an <code>own</code> field can be moved, not copied:</p>
+<pre><code class="language-cpp">struct Image {
+    std::string name;
+    own std::vector&lt;unsigned char&gt; pixels;
+};
+
+int main() {
+    Image a{name="cat", pixels={1, 2, 3}};
+    Image b = std::move(a);          // Image b = a; would be an error
+    std::cout &lt;&lt; b.pixels.size() &lt;&lt; "\n"; // prints 3
+}</code></pre>
+<p>The <a href="#specification-own">specification</a> lists what counts as a copy.</p>
+<h2 id="try-and-result">try and Result</h2>
+<p>A function that can fail returns a <a href="#result"><code>stde::Result</code></a>: a value or an error. <code>try</code> in front of a call gives the value, or returns the error to the caller.</p>
+<pre><code class="language-cpp">#include &lt;result&gt;
+#include &lt;text&gt;
+
+stde::Result&lt;int&gt; parse_port(const std::string&amp; text) {
+    int port = stde::parse&lt;int&gt;(text) ?? 0;
+    if (port &lt; 1 || port &gt; 65535) return stde::error($"'{text}' is not a port");
+    return port;
+}
+
+stde::Result&lt;std::string&gt; address(const std::string&amp; host, const std::string&amp; port) {
+    int number = try parse_port(port);       // on error, returns it from address()
+    return $"{host}:{number}";
+}
+
+int main() {
+    std::cout &lt;&lt; address("localhost", "80").value() &lt;&lt; "\n";   // prints localhost:80
+    auto wrong = address("localhost", "web");
+    if (!wrong) std::cout &lt;&lt; wrong.error() &lt;&lt; "\n";            // prints 'web' is not a port
+    std::cout &lt;&lt; (parse_port("x") ?? 8080) &lt;&lt; "\n";            // prints 8080
+}</code></pre>
+<ul>
+<li><code>try</code> is the whole value of a statement: <code>T x = try f();</code>, <code>x = try f();</code>, <code>return try f();</code>, or <code>try f();</code> when the value does not matter.</li>
+<li>It also works on <code>std::optional</code>, in a function that returns one, and on <code>std::expected</code>.</li>
+<li>The compiler warns when a <code>Result</code> is ignored.</li>
+<li><code>try { … } catch</code> keeps its C++ meaning, and exceptions still exist: use a <code>Result</code> for the failures that the caller must think about.</li>
+</ul>
 <h2 id="tasks">Tasks</h2>
 <p><code>spawn</code> runs a call or a block on another thread, and gives a <code>stde::Task</code>.</p>
 <pre><code class="language-cpp">long long sum(const std::vector&lt;int&gt;&amp; v, int from, int to) {
@@ -884,6 +967,8 @@ int main() {
 <tr><td><code>match</code></td><td>it starts a statement or an operand and is followed by an expression and <code>{</code></td></tr>
 <tr><td><code>defer</code></td><td>it starts a statement and is followed by <code>{</code> or by a statement that does something</td></tr>
 <tr><td><code>safe</code>, <code>unsafe</code></td><td>in front of a block, or of a declaration that has its own type</td></tr>
+<tr><td><code>own</code></td><td>in front of the declaration of a variable, field or parameter: <code>own Type name</code></td></tr>
+<tr><td><code>try</code></td><td>in front of an expression; <code>try {</code> and <code>try :</code> are those of C++</td></tr>
 <tr><td><code>spawn</code></td><td>it starts an operand and is followed by a call or a block</td></tr>
 <tr><td><code>parallel</code></td><td>it starts a statement and is followed by <code>for (</code> or <code>{</code></td></tr>
 <tr><td><code>lock</code></td><td>it starts a statement: <code>lock (…) {</code></td></tr>
@@ -980,6 +1065,7 @@ int main() {
 <ul>
 <li>The value is evaluated once. The cases are tried in order; the first that fits is executed, then the <code>match</code> ends. Several cases may fit: only the first counts.</li>
 <li>Without a case that fits, a statement does nothing, and an expression throws <code>std::runtime_error</code>.</li>
+<li>In an expression, and in a statement of safe code, these are errors when there is no <code>default</code>: a missing enumerator when every case is an enumerator of one visible enum, a missing <code>true</code> or <code>false</code>, and a missing alternative when every case is a type and the subject a <code>std::variant</code>. A case with a guard handles nothing. An enum with two names for one value is not verified.</li>
 <li><code>default</code> must be last. A case that does nothing is written <code>case 1: ;</code>. Two patterns in a row, <code>case 1: case 2:</code>, are an error, since they do not mean the same as in a <code>switch</code>: write <code>case 1, 2:</code>.</li>
 <li>Values are compared with <code>==</code>; comparing types that have no <code>==</code> is a C++ error. Ranges include both ends; a reversed range is empty.</li>
 <li>Type patterns, according to the subject:</li>
@@ -1085,6 +1171,43 @@ int main() {
 </table>
 <p>C++ errors: <code>p[i]</code> on a raw pointer, <code>+ - ++ --</code> on pointers and iterators, dereferencing an iterator, and a <code>string_view</code> or <code>span</code> made from a temporary.</p>
 <p>Local variables without an initialiser are initialised with <code>{}</code>, and so are the fields of a safe class that are numbers or pointers.</p>
+<h2 id="specification-own">own</h2>
+<p><code>own</code> is written first in the declaration of a local or global variable, a field, or a parameter of a function or lambda, including in the header of <code>for</code> and <code>if</code>. It applies to all the names that the declaration introduces. It is an error on a function and in a union.</p>
+<h3 id="copies">Copies</h3>
+<p>The following uses of an <code>own</code> variable <code>x</code> are errors:</p>
+<table>
+<tr><th>Use</th><th></th></tr>
+<tr><td><code>auto y = x;</code>, <code>T y = x;</code>, <code>T y(x);</code>, <code>T y{x};</code></td><td>when <code>T</code> is the type of <code>x</code></td></tr>
+<tr><td><code>y = x;</code></td><td>when <code>y</code> has the type of <code>x</code></td></tr>
+<tr><td><code>f(x)</code></td><td>when the function visible to cxxe takes the parameter by value</td></tr>
+<tr><td><code>v.push_back(x)</code>, <code>push</code>, <code>insert</code>, <code>emplace</code>, <code>assign</code>, <code>send</code>…; <code>std::make_pair(x)</code>, <code>make_tuple</code>, <code>make_optional</code>, <code>async</code>, <code>bind</code></td><td>these keep a copy</td></tr>
+<tr><td><code>{x, y}</code>, <code>T{x, y}</code></td><td>elements of a list, unless a visible constructor takes a reference</td></tr>
+<tr><td><code>[x]</code>, <code>[y = x]</code>, <code>[=]</code> using <code>x</code></td><td>captures</td></tr>
+<tr><td><code>spawn f(x)</code></td><td>a task copies its arguments</td></tr>
+<tr><td><code>return x;</code></td><td>for a field, a global variable or a reference, if the function returns by value</td></tr>
+<tr><td><code>case … =&gt; x;</code> in a <code>match</code> expression, <code>c ? x : y</code> where one of these uses is an error</td><td></td></tr>
+</table>
+<p>These are allowed:</p>
+<ul>
+<li>any operation on <code>x</code> or through it: <code>x.f()</code>, <code>x[i]</code>, <code>*x</code>, <code>x + 1</code>, <code>x = …</code>, <code>&amp;x</code>, <code>$"{x}"</code>;</li>
+<li>references, pointers and views: <code>T&amp; y = x;</code>, <code>T* y = &amp;x;</code>, <code>std::span&lt;int&gt; y = x;</code>. A reference made directly from <code>x</code> cannot be used to copy it either;</li>
+<li>moves: <code>std::move(x)</code>, <code>return x;</code> and <code>throw x;</code> for a local variable or a parameter;</li>
+<li>conversions to another type: <code>long y = x;</code> for an <code>own int x</code>;</li>
+<li>for numbers and raw pointers, passing them to a function, returning them and casting them: this reads the value.</li>
+</ul>
+<p>When the type that receives <code>x</code> is written under another name (<code>using</code>, <code>decltype</code>), the decision is made by the C++ compiler, with a <code>static_assert</code>.</p>
+<p>A class with an <code>own</code> field, unless it is static or a reference, has a last member that makes it move-only; it takes no space and an aggregate stays an aggregate. As in any C++ class, declaring a destructor removes the automatic move: declare <code>A(A&amp;&amp;) = default;</code> too.</p>
+<h3 id="moves-and-borrows">Moves and borrows</h3>
+<p>The rules on <a href="#errors-at-translation">moves and borrows</a> of safe code apply to the <code>own</code> local variables and parameters of any function, whether or not it is safe: using one after it was moved, using a reference, iterator or view after the <code>own</code> variable it comes from was modified, moved or destroyed, or returning such a reference. Outside of safe code, a pointer obtained by <code>get()</code> or from a method that cxxe does not know is not suspected.</p>
+<p>What is not verified: copies made inside the functions that receive a reference, by a function of a C++ library whose declaration cxxe did not read, by a macro, or through a pointer to the variable.</p>
+<h2 id="try">try</h2>
+<p><code>try e</code> must be the whole initialiser or assigned value of a statement, the operand of <code>return</code>, or a statement of its own. <code>e</code> is a <code>stde::Result</code>, a <code>std::optional</code>, a <code>std::expected</code>, or a type with the same members (<code>operator bool</code>, <code>operator*</code>, <code>error()</code>, and a static <code>failure(error)</code> to return it).</p>
+<ol>
+<li><code>e</code> is evaluated once, before the left side of the statement.</li>
+<li>If it holds an error, the function returns: the error, converted to the type of error of the function's result; or <code>std::nullopt</code> for an optional. Destructors and <code>defer</code> run as for any <code>return</code>.</li>
+<li>Otherwise the statement uses the value, moved out of <code>e</code> when <code>e</code> is a temporary object.</li>
+</ol>
+<p>In a lambda, the type of the result must be written: <code>[] -&gt; stde::Result&lt;int&gt; { … }</code>. A <code>Result</code> cannot be propagated from a function that returns an optional, nor the reverse.</p>
 <h2 id="specification-tasks">Tasks</h2>
 <h3 id="spawn">spawn</h3>
 <ul>
@@ -1116,6 +1239,8 @@ int main() {
 <tr><td><a href="#json"><code>&lt;json&gt;</code></a></td><td>JSON values, files, <code>@serializable</code> classes</td></tr>
 <tr><td><a href="#text"><code>&lt;text&gt;</code></a></td><td>split, join, trim, parse…</td></tr>
 <tr><td><a href="#file"><code>&lt;file&gt;</code></a></td><td>read and write whole files</td></tr>
+<tr><td><a href="#result"><code>&lt;result&gt;</code></a></td><td>a value or an error, with <code>try</code></td></tr>
+<tr><td><a href="#checked"><code>&lt;checked&gt;</code></a></td><td>integers that never overflow silently</td></tr>
 <tr><td><a href="#event"><code>&lt;event&gt;</code></a></td><td>call functions when something happens</td></tr>
 <tr><td><a href="#task"><code>&lt;task&gt;</code></a></td><td>work on several threads</td></tr>
 <tr><td><a href="#channel"><code>&lt;channel&gt;</code></a></td><td>pass values between tasks</td></tr>
@@ -1124,7 +1249,7 @@ int main() {
 <tr><td><a href="#dynamic_list"><code>&lt;dynamic_list&gt;</code></a></td><td>list of values of different types</td></tr>
 <tr><td><a href="#stopwatch"><code>&lt;stopwatch&gt;</code></a></td><td>measure time</td></tr>
 </table>
-<p>They are ordinary C++17 headers and can also be included from <code>.cpp</code> files, with <code>Compiler/stde</code> in the include path. <code>&lt;json&gt;</code> and <code>&lt;dynamic_list&gt;</code> also need the <a href="#runtime">runtime</a>.</p>
+<p>They are ordinary C++17 headers and can also be included from <code>.cpp</code> files, with <code>Compiler/stde</code> in the include path. <code>&lt;json&gt;</code>, <code>&lt;dynamic_list&gt;</code> and <code>&lt;result&gt;</code> also need the <a href="#runtime">runtime</a>.</p>
 <h2 id="json">json</h2>
 <pre><code class="language-cpp">#include &lt;json&gt;
 
@@ -1206,6 +1331,48 @@ int main() {
     std::cout &lt;&lt; stde::try_read_text("missing.txt") ?? "nothing" &lt;&lt; "\n"; // prints nothing
 }</code></pre>
 <p><code>read_text</code>, <code>read_lines</code>, <code>write_text</code> and <code>append_text</code> throw <code>std::runtime_error</code> with the path and the reason. <code>try_read_text</code> returns a <code>std::optional</code>.</p>
+<h2 id="result">result</h2>
+<pre><code class="language-cpp">#include &lt;result&gt;
+
+stde::Result&lt;double&gt; root(double x) {              // error type: std::string by default
+    if (x &lt; 0) return stde::error("negative number");
+    return std::sqrt(x);
+}
+stde::Result&lt;void&gt; check(int age) {                // success or an error
+    if (age &lt; 0) return stde::error("negative age");
+    return {};
+}
+
+int main() {
+    auto r = root(9);
+    if (r) std::cout &lt;&lt; *r &lt;&lt; "\n";                          // prints 3
+    std::cout &lt;&lt; root(-1).error() &lt;&lt; "\n";                   // prints negative number
+    std::cout &lt;&lt; root(-1).value_or(0) &lt;&lt; "\n";               // prints 0
+    std::cout &lt;&lt; root(16).map([](double x) { return x + 1; }).value() &lt;&lt; "\n"; // prints 5
+    auto n = stde::attempt([] { return std::stoi("x"); });   // exception to error
+    std::cout &lt;&lt; n.ok() &lt;&lt; check(3).ok() &lt;&lt; "\n";            // prints 01
+}</code></pre>
+<p><code>Result&lt;T, E&gt;</code> holds a <code>T</code> or an <code>E</code>. <code>value()</code> and <code>*</code> throw <code>stde::ResultError</code> when there is an error, with its text if it is one. <code>map(f)</code> transforms the value, <code>map_error(f)</code> the error, and <code>and_then(f)</code> continues with a function that returns a <code>Result</code>. <a href="#try-and-result"><code>try</code></a> propagates the error.</p>
+<h2 id="checked">checked</h2>
+<pre><code class="language-cpp">#include &lt;checked&gt;
+
+int main() {
+    stde::Checked&lt;int&gt; n = 2'000'000'000;
+    try { n += n; }
+    catch (const std::overflow_error&amp;) { std::cout &lt;&lt; "overflow\n"; }      // prints overflow
+
+    std::cout &lt;&lt; stde::checked_add(1, 2).value() &lt;&lt; "\n";                  // prints 3
+    std::cout &lt;&lt; stde::checked_add(INT_MAX, 1).has_value() &lt;&lt; "\n";        // prints 0
+    std::cout &lt;&lt; stde::saturating_add(INT_MAX, 1) - INT_MAX &lt;&lt; "\n";       // prints 0
+    unsigned char byte = stde::narrow&lt;unsigned char&gt;(200);                 // throws if it does not fit
+    std::cout &lt;&lt; int(byte) &lt;&lt; "\n";                                        // prints 200
+}</code></pre>
+<ul>
+<li><code>Checked&lt;T&gt;</code>: <code>+ - * / %</code> and <code>++ --</code> throw <code>std::overflow_error</code> instead of overflowing, <code>std::domain_error</code> for a division by zero. <code>get()</code> gives the number.</li>
+<li><code>checked_add</code>, <code>checked_sub</code>, <code>checked_mul</code>, <code>checked_div</code>: a <code>std::optional</code>, empty when the result does not fit.</li>
+<li><code>saturating_…</code> stops at the limit of the type; <code>wrapping_…</code> starts again from the other end.</li>
+<li><code>narrow&lt;T&gt;(x)</code> converts a number, and throws <code>std::out_of_range</code> if its value would change.</li>
+</ul>
 <h2 id="event">event</h2>
 <pre><code class="language-cpp">#include &lt;event&gt;
 

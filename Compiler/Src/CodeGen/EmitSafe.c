@@ -18,6 +18,36 @@ void emit_safe_check(Emit *e, const IRNode *node) {
     int saved = e->no_checks;
     e->needs_runtime = 1;
     switch ((SafeCheck)node->aux) {
+    case SC_OWN_TYPE:
+        put(e, "stde::detail::not_copied<");
+        emit_range(e, (size_t)node->tok_a, (size_t)node->tok_b);
+        put(e, ">(");
+        emit_range(e, a, b);
+        put(e, ")");
+        break;
+    case SC_OWN_POINTER:
+        put(e, "stde::detail::not_copied<");
+        emit_range(e, (size_t)node->tok_a, (size_t)node->tok_b);
+        put(e, "*>(");
+        emit_range(e, a, b);
+        put(e, ")");
+        break;
+    case SC_OWN_MEMBER:
+        put(e, "stde::detail::not_copied<decltype(");
+        emit_range(e, (size_t)node->tok_a, (size_t)node->tok_b);
+        put(e, ")>(");
+        emit_range(e, a, b);
+        put(e, ")");
+        break;
+    case SC_OWN_ASSIGNED:
+        put(e, "stde::detail::not_copied<std::remove_reference_t<decltype(");
+        e->no_checks = 1;
+        emit_range(e, (size_t)node->tok_a, (size_t)node->tok_b);
+        e->no_checks = saved;
+        put(e, ")>>(");
+        emit_range(e, a, b);
+        put(e, ")");
+        break;
     case SC_INIT:
         emit_range(e, a, b);
         put(e, "{}");

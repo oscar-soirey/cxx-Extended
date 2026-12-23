@@ -93,6 +93,8 @@ void emit_parallel_for(Emit *e, const IRNode *node);
 void emit_lock(Emit *e, const IRNode *node);
 /* Reports a return, break or goto that would leave a..b, called `place`. */
 void check_jumps(const IR *ir, size_t a, size_t b, const char *place);
+void emit_try(Emit *e, const IRNode *node);
+void emit_try_value(Emit *e, const IRNode *node);
 void emit_safe_check(Emit *e, const IRNode *node);
 
 int is_decorated_function(const IR *ir, const IRNode *n);
@@ -107,5 +109,6 @@ void plan_lifecycle_attributes(Emit *e);
 /* Attributes of a property, written in front of each accessor. Caller frees. */
 char *property_attributes(Emit *e, const IRNode *prop);
 void plan_serializers(Emit *e);
+void plan_own_members(Emit *e);
 
 #endif /* CXXE_CODE_GEN_CODE_GEN_INTERNAL_H */

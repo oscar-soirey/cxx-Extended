@@ -122,6 +122,8 @@ typedef enum {
     N_PARALLEL_FOR,
     N_LOCK,         /* lock (mutex) { } */
     N_SAFE,       /* the word safe or unsafe */
+    N_TRY,        /* statement whose value is `try f()`; tok_a: `try`, tok_b: last token of f()  */
+    N_TRY_VALUE,  /* try f() */
     N_SAFE_CHECK, /* expression checked at run time; aux: SafeCheck */
     N_UNKNOWN
 } NodeKind;
@@ -135,7 +137,13 @@ typedef enum {
     SC_NON_EMPTY,  /* object of .front(), .pop_back()... */
     SC_DEREF,      /* pointer or optional that is dereferenced */
     SC_INDEX,      /* object[index]; tok_a: `[` */
-    SC_INIT        /* variable without initialiser: gets {} */
+    SC_INIT,       /* variable without initialiser: gets {} */
+    /* An `own` variable may be converted, not copied (Sema/Own.c). tok_a..tok_b
+       tells the type that receives it: */
+    SC_OWN_TYPE,     /* the type itself */
+    SC_OWN_POINTER,  /* a pointer to it */
+    SC_OWN_MEMBER,   /* the declared type of this member */
+    SC_OWN_ASSIGNED  /* the type of the expression it is assigned to */
 } SafeCheck;
 
 /* Member access (N_FIELD_DECL, N_METHOD, N_PROPERTY, nested types) */
@@ -167,6 +175,7 @@ typedef enum {
 #define NF_PROPERTY_COMPUTED   0x00100000u /* `property T name`: no backing field */
 #define NF_PROPERTY_OP         0x00200000u /* N_ASSIGN_EXPR, N_UNARY_EXPR on a property */
 #define NF_ENUM_SCOPED         0x00400000u /* enum class */
+#define NF_OWN                 0x01000000u /* variable, field or parameter that cannot be copied */
 #define NF_IN_FUNCTION         0x00800000u /* expression where a [&] lambda is allowed */
 
 typedef struct {
@@ -220,6 +229,7 @@ typedef struct {
     size_t node_cap;
     char *path; /* source path for diagnostics (not serialized) */
     IRIndex *index;
+    int has_own;     /* the file uses `own` */
     char **included; /* files the translation depends on, directly or not */
     size_t included_n;
 } IR;

@@ -15,6 +15,7 @@ cxxe run Examples/hello.cppe
 | [`reflection.cppe`](reflection.cppe) | `@register`, `@exposed`, objects created by name, enums |
 | [`settings.cppe`](settings.cppe) | `@serializable`, `<json>`, `<file>` |
 | [`safe.cppe`](safe.cppe) | `safe` and `unsafe` code |
+| [`ownership.cppe`](ownership.cppe) | `own`, `<result>` and `try`, `<checked>`, complete `match` |
 
 [`CMake/example`](../CMake/example) is a complete CMake project with headers
 and a library.

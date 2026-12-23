@@ -1,0 +1,94 @@
+// <result> and `try`
+#include "check.hpp"
+#include <memory>
+#include <optional>
+#include <result>
+#include <string>
+#include <string_view>
+#include <vector>
+
+struct Config { std::string host; int port = 0; };
+enum class Code { Empty, TooBig };
+
+stde::Result<int> parse(std::string_view text) {
+    if (text.empty()) return stde::error("nothing to read");
+    int n = 0;
+    for (char c : text) {
+        if (c < '0' || c > '9') return stde::error($"'{c}' is not a digit");
+        n = n * 10 + (c - '0');
+    }
+    return n;
+}
+stde::Result<void> require_even(int n) {
+    if (n % 2) return stde::error("odd");
+    return {};
+}
+int steps = 0;
+stde::Result<Config> read(std::string_view host, std::string_view port) {
+    Config config;
+    config.host = host;
+    config.port = try parse(port);
+    config.port += try parse("1");
+    if (config.port > 10) try require_even(config.port);
+    ++steps;
+    return config;
+}
+stde::Result<long> twice(std::string_view text) {
+    const auto n = try parse(
+        text);            // on several lines
+    return n * 2L;
+}
+stde::Result<int> forward(std::string_view text) { return try parse(text); }
+
+// another type of error
+stde::Result<std::string, Code> limited(std::string text) {
+    if (text.size() > 3) return stde::error(Code::TooBig);
+    return text;
+}
+stde::Result<std::size_t, Code> limited_size(std::string text) {
+    std::string s = try limited(std::move(text));
+    return s.size();
+}
+
+// std::optional, values that can only be moved
+std::optional<int> half(int n) { if (n % 2) return std::nullopt; return n / 2; }
+std::optional<int> quarter(int n) { int h = try half(n); return try half(h); }
+stde::Result<std::unique_ptr<int>> make(bool ok) { if (!ok) return stde::error("no"); return std::make_unique<int>(3); }
+stde::Result<int> use(bool ok) {
+    own std::unique_ptr<int> p = try make(ok);
+    auto lambda = [&]() -> stde::Result<int> { int n = try parse("4"); return n + *p; };
+    return lambda();
+}
+safe stde::Result<int> first(const std::vector<std::string>& texts, std::size_t i) {
+    const int value = try parse(texts[i]);
+    return value;
+}
+
+int main() {
+    CHECK(*parse("42") == 42 && !parse("") && parse("4x").error() == "'x' is not a digit");
+    CHECK(twice("21").value() == 42 && twice("?").error() == "'?' is not a digit");
+    CHECK(read("a", "81")->port == 82 && read("a", "80").error() == "odd" && read("a", "").error() == "nothing to read");
+    CHECK(steps == 1);
+    CHECK(forward("7").value() == 7 && !forward("x"));
+    CHECK(limited_size("abc").value() == 3 && limited_size("abcd").error() == Code::TooBig);
+    CHECK(quarter(12) == 3 && !quarter(6) && !quarter(3));
+    CHECK(*use(true) == 7 && use(false).error() == "no");
+    CHECK(*first({"1", "2"}, 1) == 2);
+
+    CHECK((parse("5") ?? 1) == 5 && (parse("") ?? 1) == 1 && parse("").value_or(2) == 2);
+    CHECK_THROWS(stde::ResultError, parse("").value());
+    CHECK_THROWS(stde::ResultError, *parse(""));
+    CHECK_THROWS(stde::ResultError, require_even(1).value());
+    try { (void)parse("").value(); } catch (const stde::ResultError& e) { CHECK(std::string(e.what()) == "nothing to read"); }
+    CHECK(*parse("5").map([](int n) { return std::to_string(n) + "!"; }) == "5!" && !parse("").map([](int n) { return n; }));
+    CHECK(parse("").map_error([](const std::string& e) { return e.size(); }).error() == 15);
+    CHECK(*parse("5").and_then([](int n) { return parse(std::to_string(n * 2)); }) == 10);
+    CHECK(parse("5") == parse("5") && parse("5") != parse("") && require_even(2));
+
+    // exceptions to errors
+    CHECK(stde::attempt([] { return std::stoi("12"); }).value() == 12);
+    CHECK(!stde::attempt([]() -> int { throw std::runtime_error("bad"); }) && stde::attempt([] {}).ok());
+    stde::Result<std::string> same = "text"; // value and error of the same type
+    CHECK(same.ok() && *same == "text");
+    return 0;
+}

@@ -1,0 +1,7 @@
+#include <string>
+#include <utility>
+safe std::string f(bool b, std::string s) {
+    std::string t = b ? std::move(s) : s + "x"; // only one of them is evaluated
+    return b ? t : s; // error: 's' is used after being moved (line 4)
+}
+int main() { return 0; }

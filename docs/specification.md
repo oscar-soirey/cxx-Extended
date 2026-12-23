@@ -45,6 +45,8 @@ are ordinary names elsewhere:
 | `match` | it starts a statement or an operand and is followed by an expression and `{` |
 | `defer` | it starts a statement and is followed by `{` or by a statement that does something |
 | `safe`, `unsafe` | in front of a block, or of a declaration that has its own type |
+| `own` | in front of the declaration of a variable, field or parameter: `own Type name` |
+| `try` | in front of an expression; `try {` and `try :` are those of C++ |
 | `spawn` | it starts an operand and is followed by a call or a block |
 | `parallel` | it starts a statement and is followed by `for (` or `{` |
 | `lock` | it starts a statement: `lock (…) {` |
@@ -199,6 +201,11 @@ int main() {
   is executed, then the `match` ends. Several cases may fit: only the first counts.
 - Without a case that fits, a statement does nothing, and an expression throws
   `std::runtime_error`.
+- In an expression, and in a statement of safe code, these are errors when there is
+  no `default`: a missing enumerator when every case is an enumerator of one visible
+  enum, a missing `true` or `false`, and a missing alternative when every case is a
+  type and the subject a `std::variant`. A case with a guard handles nothing. An enum
+  with two names for one value is not verified.
 - `default` must be last. A case that does nothing is written `case 1: ;`. Two
   patterns in a row, `case 1: case 2:`, are an error, since they do not mean the
   same as in a `switch`: write `case 1, 2:`.
@@ -383,6 +390,81 @@ dereferencing an iterator, and a `string_view` or `span` made from a temporary.
 
 Local variables without an initialiser are initialised with `{}`, and so are the
 fields of a safe class that are numbers or pointers.
+
+## own
+
+`own` is written first in the declaration of a local or global variable, a field, or
+a parameter of a function or lambda, including in the header of `for` and `if`. It
+applies to all the names that the declaration introduces. It is an error on a function
+and in a union.
+
+### Copies
+
+The following uses of an `own` variable `x` are errors:
+
+| Use | |
+|---|---|
+| `auto y = x;`, `T y = x;`, `T y(x);`, `T y{x};` | when `T` is the type of `x` |
+| `y = x;` | when `y` has the type of `x` |
+| `f(x)` | when the function visible to cxxe takes the parameter by value |
+| `v.push_back(x)`, `push`, `insert`, `emplace`, `assign`, `send`…; `std::make_pair(x)`, `make_tuple`, `make_optional`, `async`, `bind` | these keep a copy |
+| `{x, y}`, `T{x, y}` | elements of a list, unless a visible constructor takes a reference |
+| `[x]`, `[y = x]`, `[=]` using `x` | captures |
+| `spawn f(x)` | a task copies its arguments |
+| `return x;` | for a field, a global variable or a reference, if the function returns by value |
+| `case … => x;` in a `match` expression, `c ? x : y` where one of these uses is an error | |
+
+These are allowed:
+
+- any operation on `x` or through it: `x.f()`, `x[i]`, `*x`, `x + 1`, `x = …`,
+  `&x`, `$"{x}"`;
+- references, pointers and views: `T& y = x;`, `T* y = &x;`,
+  `std::span<int> y = x;`. A reference made directly from `x` cannot be used to copy it
+  either;
+- moves: `std::move(x)`, `return x;` and `throw x;` for a local variable or a
+  parameter;
+- conversions to another type: `long y = x;` for an `own int x`;
+- for numbers and raw pointers, passing them to a function, returning them and casting
+  them: this reads the value.
+
+When the type that receives `x` is written under another name (`using`, `decltype`),
+the decision is made by the C++ compiler, with a `static_assert`.
+
+A class with an `own` field, unless it is static or a reference, has a last member
+that makes it move-only; it takes no space and an aggregate stays an aggregate. As in
+any C++ class, declaring a destructor removes the automatic move: declare
+`A(A&&) = default;` too.
+
+### Moves and borrows
+
+The rules on [moves and borrows](#errors-at-translation) of safe code apply to the
+`own` local variables and parameters of any function, whether or not it is safe:
+using one after it was moved, using a reference, iterator or view after the `own`
+variable it comes from was modified, moved or destroyed, or returning such a
+reference. Outside of safe code, a pointer obtained by `get()` or from a method that
+cxxe does not know is not suspected.
+
+What is not verified: copies made inside the functions that receive a reference, by a
+function of a C++ library whose declaration cxxe did not read, by a macro, or through a
+pointer to the variable.
+
+## try
+
+`try e` must be the whole initialiser or assigned value of a statement, the operand
+of `return`, or a statement of its own. `e` is a `stde::Result`, a `std::optional`,
+a `std::expected`, or a type with the same members (`operator bool`, `operator*`,
+`error()`, and a static `failure(error)` to return it).
+
+1. `e` is evaluated once, before the left side of the statement.
+2. If it holds an error, the function returns: the error, converted to the type of
+   error of the function's result; or `std::nullopt` for an optional. Destructors and
+   `defer` run as for any `return`.
+3. Otherwise the statement uses the value, moved out of `e` when `e` is a temporary
+   object.
+
+In a lambda, the type of the result must be written: `[] -> stde::Result<int> { … }`.
+A `Result` cannot be propagated from a function that returns an optional, nor the
+reverse.
 
 ## Tasks
 

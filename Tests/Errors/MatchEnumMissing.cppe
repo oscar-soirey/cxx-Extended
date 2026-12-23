@@ -1,0 +1,8 @@
+enum class Color { Red, Green, Blue };
+int f(Color c) {
+    return match c { // error: match does not handle Green, Blue
+        case Color::Red => 1;
+        case Color::Green if (c == Color::Red) => 2;
+    };
+}
+int main() { return 0; }

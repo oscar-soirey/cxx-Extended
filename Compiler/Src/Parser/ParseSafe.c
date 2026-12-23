@@ -19,7 +19,7 @@ static int is_safe_word(const TokenVec *tv, size_t i) { return tok_is(tv, i, "sa
 
 /* Does the file define this name as a macro? It then keeps the meaning of
    the macro. */
-static int is_macro(const TokenVec *tv, const char *name) {
+int is_macro_name(const TokenVec *tv, const char *name) {
     size_t i;
     for (i = 0; i < tv->n; ++i) {
         const char *t = tv->v[i].text;
@@ -70,7 +70,7 @@ int64_t parse_safe_declaration(Parser *p, size_t i, size_t b, int64_t parent, co
     while (tok_is_any(tv, next, qualifiers)) next++;
     if (tok_is_ident(tv, next)) { if (is_declarator(tv, next, b, cls)) return -1; }
     else if (!tok_is(tv, next, "~") && !tok_is(tv, next, "@") && (!tok_is_word(tv, next) || tok_is(tv, next, "operator"))) return -1;
-    if (is_macro(tv, tok_text(tv, i))) return -1;
+    if (is_macro_name(tv, tok_text(tv, i))) return -1;
     return add_safe_node(p, i, parent);
 }
 
@@ -84,7 +84,7 @@ int parse_safe_block(Parser *p, int64_t parent, size_t i, size_t b) {
     if (close == TOK_NONE || close > b) return 0;
     for (j = i + 2; j < close && !tok_is(tv, j, ";"); ++j) {}
     if (j == close && close > i + 2 && !tok_is(tv, close - 1, "}")) return 0;
-    if (is_macro(tv, tok_text(tv, i))) return 0;
+    if (is_macro_name(tv, tok_text(tv, i))) return 0;
     n = add_safe_node(p, i, parent);
     p->ir->nodes[n].tok_b = close;
     return 1;

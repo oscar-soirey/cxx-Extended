@@ -215,6 +215,7 @@ void parse_items(Parser *p, size_t a, size_t b, int64_t parent, ClassScope *cls)
 
 void parse_source(IR *ir) {
     Parser p;
+    take_own_words(ir);
     memset(&p, 0, sizeof(p));
     p.ir = ir;
     p.end = ir->tokens.n ? ir->tokens.n - 1 : 0;

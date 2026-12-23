@@ -14,6 +14,7 @@
 #include "Parser/Parser.h"
 #include "Sema/Properties.h"
 #include "Sema/Resolve.h"
+#include "Sema/Own.h"
 #include "Sema/Safety.h"
 
 void build_ir_from_cpp(IR *ir, const char *path, const char *const *include_dirs, size_t include_dir_n) {
@@ -47,5 +48,6 @@ void build_ir_from_memory(IR *ir, const char *path, uint8_t *source, size_t size
     resolve_decorators(ir);
     resolve_named_args(ir);
     resolve_properties(ir);
+    resolve_own(ir);
     resolve_safety(ir);
 }

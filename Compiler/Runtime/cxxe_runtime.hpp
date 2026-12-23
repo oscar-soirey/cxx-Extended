@@ -33,6 +33,11 @@
 #include <utility>
 #include <variant>
 #include <vector>
+#if defined(__has_include)
+#if __has_include(<expected>)
+#include <expected>
+#endif
+#endif
 
 // @experimental("reason") warns at every use, unless the program accepts
 // experimental interfaces.
@@ -40,6 +45,15 @@
 #define CXXE_EXPERIMENTAL(message)
 #else
 #define CXXE_EXPERIMENTAL(message) [[deprecated("experimental: " message)]]
+#endif
+
+// An empty member that takes no place in its class.
+#if defined(_MSC_VER)
+#define CXXE_NO_UNIQUE_ADDRESS [[msvc::no_unique_address]]
+#elif defined(__has_cpp_attribute) && __has_cpp_attribute(no_unique_address)
+#define CXXE_NO_UNIQUE_ADDRESS [[no_unique_address]]
+#else
+#define CXXE_NO_UNIQUE_ADDRESS
 #endif
 
 namespace stde {
@@ -460,6 +474,22 @@ template <class V>
 struct is_variant : std::false_type {};
 template <class... Ts>
 struct is_variant<std::variant<Ts...>> : std::true_type {};
+
+// A match without `default` on a std::variant must handle all its types.
+template <class V>
+struct variant_types;
+template <class... Ts>
+struct variant_types<std::variant<Ts...>> {
+    template <class T, class... Handled>
+    static constexpr bool is_handled = (std::is_same_v<T, remove_cvref_t<Handled>> || ...);
+    template <class... Handled>
+    static constexpr bool all_handled = (is_handled<Ts, Handled...> && ...);
+};
+template <class V, class... Handled>
+constexpr void check_alternatives() {
+    if constexpr (is_variant<V>::value)
+        static_assert(variant_types<V>::template all_handled<Handled...>, "match does not handle every type of the std::variant: add the missing cases, or 'default'");
+}
 
 template <class T, class V>
 bool match_is(const V& value) {
@@ -1104,6 +1134,59 @@ constexpr void check_index(const I& index, std::size_t size, const char* file, i
     if (static_cast<std::size_t>(index) >= size)
         safety_failure("index " + std::to_string(index) + " is out of range (size " + std::to_string(size) + ")", file, line);
 }
+
+/// Error on its way to the caller: becomes any result type that can hold it.
+template <class E>
+struct [[nodiscard]] Failure {
+    E error;
+    template <class R, class = decltype(R::failure(std::declval<E>()))>
+    operator R() && { return R::failure(std::move(error)); }
+#if defined(__cpp_lib_expected)
+    template <class T, class Other, class = std::enable_if_t<std::is_constructible_v<Other, E>>>
+    operator std::expected<T, Other>() && { return std::unexpected<Other>(Other(std::move(error))); }
+#endif
+};
+struct NoValue {
+    template <class T>
+    operator std::optional<T>() const { return std::nullopt; }
+};
+
+template <class T, class = void>
+struct has_error_method : std::false_type {};
+template <class T>
+struct has_error_method<T, std::void_t<decltype(std::declval<T>().error())>> : std::true_type {};
+
+// try f(): f() is a stde::Result, a std::optional or a std::expected.
+template <class R>
+constexpr bool succeeded(const R& result) {
+    static_assert(has_error_method<const R&>::value || is_optional<R>::value, "try needs a stde::Result, a std::optional or a std::expected");
+    return static_cast<bool>(result);
+}
+template <class R>
+auto propagate(R&& result) {
+    if constexpr (has_error_method<R>::value) return Failure<remove_cvref_t<decltype(std::forward<R>(result).error())>>{std::forward<R>(result).error()};
+    else return NoValue{};
+}
+template <class R>
+auto take(R&& result) -> remove_cvref_t<decltype(*std::forward<R>(result))> { return *std::forward<R>(result); }
+
+/// Value of an `own` variable given to something of type To: a conversion, a
+/// view or a reference, but not a copy.
+template <class To, class T>
+constexpr T&& not_copied(T&& value) noexcept {
+    static_assert(!std::is_same_v<std::remove_cv_t<To>, remove_cvref_t<T>>,
+                  "own: this variable cannot be copied. Use std::move to give it away, or a reference");
+    return static_cast<T&&>(value);
+}
+
+/// Member that makes its class move-only.
+struct MoveOnly {
+    MoveOnly() = default;
+    MoveOnly(const MoveOnly&) = delete;
+    MoveOnly& operator=(const MoveOnly&) = delete;
+    MoveOnly(MoveOnly&&) = default;
+    MoveOnly& operator=(MoveOnly&&) = default;
+};
 
 /// container[index]. Containers with a size are checked; maps and other
 /// classes keep their own behaviour.

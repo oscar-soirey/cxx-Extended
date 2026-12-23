@@ -6,8 +6,9 @@
 
 **C++Extended** is C++ with a few things it lacks: named arguments, properties,
 decorators, `defer`, pattern matching, null-safe access, string interpolation,
-reflection, JSON serialization, simple multithreading, and memory-safe code where you
-ask for it.
+reflection, JSON serialization, simple multithreading, and safety inspired by Rust
+where you ask for it: checked memory accesses, single ownership, errors that cannot be
+forgotten.
 
 Its compiler, `cxxe`, translates `.cppe` files to standard C++17, which any C++
 compiler then builds. It is a superset: all your C++ code remains valid, and
@@ -106,6 +107,8 @@ errors while typing, completion and navigation.
 | [match](docs/features.md#match) | on types, values, ranges, with guards; statement or expression |
 | [Null safety](docs/features.md#null-safety) | `player?->weapon?->damage ?? 5` |
 | [Safe code](docs/features.md#safe-code) | `safe` functions, classes and blocks: borrow checking and verified accesses, only where you want them |
+| [own](docs/features.md#own) | `own std::vector<int> data;`: can be moved and referred to, never copied |
+| [try and Result](docs/features.md#try-and-result) | `int port = try parse(text);` gives the value or returns the error |
 | [Tasks](docs/features.md#tasks) | `spawn f(x)`, `parallel for`, `parallel { }`, `lock (mutex) { }` |
 | [Custom decorators](docs/features.md#custom-decorators) | `@retry<NetworkError>(3)` |
 | [Reflection](docs/features.md#reflection) | `@register`, `@exposed`: objects and members by name |
@@ -113,7 +116,7 @@ errors while typing, completion and navigation.
 | [Serialization](docs/features.md#serialization) | `@serializable`, `stde::to_json(config)` |
 | [Lifecycle decorators](docs/features.md#lifecycle-decorators) | `@deprecated`, `@since`, `@experimental` |
 | [Headers](docs/features.md#headers) | `.hppe` files with all of this |
-| [Standard library](docs/stdlib.md) | `<json>`, `<text>`, `<file>`, `<task>`, `<channel>`, `<guarded>`, `<event>`, `<ioutput>`, `<dynamic_list>`, `<stopwatch>` |
+| [Standard library](docs/stdlib.md) | `<json>`, `<text>`, `<file>`, `<result>`, `<checked>`, `<task>`, `<channel>`, `<guarded>`, `<event>`, `<ioutput>`, `<dynamic_list>`, `<stopwatch>` |
 
 Signals (`signal:`), described in earlier versions of this page, were
 abandoned: a property with an [`<event>`](docs/stdlib.md#event) does the same.

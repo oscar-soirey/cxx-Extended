@@ -1,0 +1,60 @@
+// Ideas from Rust in ordinary C++: one owner, errors that cannot be forgotten,
+// numbers that cannot overflow silently, complete matches.
+
+#include <iostream>
+#include <string>
+#include <vector>
+#include <optional>
+#include <checked>
+#include <result>
+#include <text>
+
+enum class Size { Small, Large };
+
+struct Image {
+    std::string name;
+    own std::vector<unsigned char> pixels;          // an Image can be moved, not copied
+};
+
+// "3x2" -> 6, or the reason why it cannot be
+stde::Result<int> area(const std::string& text) {
+    const std::vector<std::string> parts = stde::split(text, "x");
+    if (parts.size() != 2) return stde::error($"'{text}' is not a size");
+    stde::Checked<int> pixels = 1;                  // throws rather than overflow
+    for (const std::string& part : parts) {
+        const std::optional<int> side = stde::parse<int>(part);
+        if (!side || *side <= 0) return stde::error($"'{part}' is not a length");
+        pixels *= *side;
+    }
+    return pixels.get();
+}
+
+stde::Result<Image> create(const std::string& name, const std::string& size) {
+    const int count = try area(size);               // an error leaves the function here
+    own std::vector<unsigned char> pixels(count, 255);
+    return Image{name=name, pixels=std::move(pixels)};   // pixels=pixels would be an error
+}
+
+const char* describe(Size size) {
+    return match size {                             // forgetting Large would be an error
+        case Size::Small => "small";
+        case Size::Large => "large";
+    };
+}
+
+int main() {
+    own Image cat = create("cat", "3x2").value();
+    const Image& same = cat;                        // a reference, not a copy
+    std::cout << $"{same.name}: {same.pixels.size()} pixels\n";      // prints cat: 6 pixels
+
+    std::vector<Image> album;
+    album.push_back(std::move(cat));                // from here, using cat is an error
+    std::cout << $"{album.size()} image, {describe(Size::Small)}\n"; // prints 1 image, small
+
+    for (const std::string size : {"4", "2xa"}) {
+        auto image = create("dog", size);
+        if (!image) std::cout << image.error() << "\n";
+    }
+    // prints '4' is not a size
+    // prints 'a' is not a length
+}

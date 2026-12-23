@@ -34,6 +34,15 @@ size_t local_variables(const TokenVec *tv, size_t a, size_t b, LocalVar **out);
 /* Is there a complete operand ending at i? Tells `a * b` from `*b`. */
 int is_operand_before(const TokenVec *tv, size_t i);
 
+/* Is the `[` at i a lambda? Then lambda_parts gives the braces of its body
+   (TOK_NONE without one) and returns its last token. */
+int is_lambda(const TokenVec *tv, size_t i);
+size_t lambda_parts(const TokenVec *tv, size_t i, size_t last, size_t *open, size_t *close);
+
+/* The same rules, everywhere, for the `own` variables only. own[i]: token i
+   declares one. */
+void check_own_moves(const IR *ir, const uint8_t *own);
+
 /* Checks moves and borrows in the safe code. safe[i] tells whether token i
    belongs to it. */
 void check_borrows(const IR *ir, const uint8_t *safe);

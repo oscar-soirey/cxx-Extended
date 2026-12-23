@@ -1,0 +1,185 @@
+// <checked> - integers that never overflow silently.
+//
+//   stde::Checked<int> n = 2'000'000'000;
+//   n += n;                                  // throws std::overflow_error
+//   std::size_t size = n.get();
+//
+//   stde::checked_add(a, b)                  // std::optional, empty on overflow
+//   stde::saturating_add(a, b)               // stops at the limit of the type
+//   stde::wrapping_add(a, b)                 // modulo 2^n, even for signed types
+//   stde::narrow<std::uint8_t>(n)            // throws if the value would change
+//
+// add, sub and mul exist in the three forms, div as checked_div.
+
+#ifndef CXXE_STDE_CHECKED
+#define CXXE_STDE_CHECKED
+
+#include <functional>
+#include <limits>
+#include <optional>
+#include <ostream>
+#include <stdexcept>
+#include <type_traits>
+
+namespace stde {
+
+namespace detail {
+template <class T>
+inline constexpr bool is_checked_integer_v = std::is_integral_v<T> && !std::is_same_v<std::remove_cv_t<T>, bool>;
+
+template <class T, class U>
+constexpr bool same_value(T result, U value) {
+    return static_cast<U>(result) == value && (result < T{}) == (value < U{});
+}
+} // namespace detail
+
+/// Conversion to another number type; throws std::out_of_range if the value
+/// cannot be represented.
+template <class To, class From>
+constexpr To narrow(From value) {
+    static_assert(std::is_arithmetic_v<To> && std::is_arithmetic_v<From>, "narrow converts numbers");
+    if constexpr (std::is_floating_point_v<From> && std::is_integral_v<To>) {
+        // the conversion of a floating point number out of range is undefined
+        const long double wide = static_cast<long double>(value);
+        if (!(wide >= static_cast<long double>(std::numeric_limits<To>::min()) && wide <= static_cast<long double>(std::numeric_limits<To>::max())))
+            throw std::out_of_range("CXXE: this number does not fit in the type given to narrow");
+        // 2^63 rounds to the limit without fitting
+        if (wide == static_cast<long double>(std::numeric_limits<To>::max()) && std::numeric_limits<long double>::digits < std::numeric_limits<To>::digits)
+            throw std::out_of_range("CXXE: this number does not fit in the type given to narrow");
+    }
+    const To result = static_cast<To>(value);
+    if (!detail::same_value(result, value)) throw std::out_of_range("CXXE: this number does not fit in the type given to narrow");
+    return result;
+}
+
+template <class T>
+constexpr std::optional<T> checked_add(T a, std::common_type_t<T> b) {
+    static_assert(detail::is_checked_integer_v<T>, "checked_add takes integers");
+    using Limits = std::numeric_limits<T>;
+    if (b > 0 ? a > static_cast<T>(Limits::max() - b) : a < static_cast<T>(Limits::min() - b)) return std::nullopt;
+    return static_cast<T>(a + b);
+}
+
+template <class T>
+constexpr std::optional<T> checked_sub(T a, std::common_type_t<T> b) {
+    static_assert(detail::is_checked_integer_v<T>, "checked_sub takes integers");
+    using Limits = std::numeric_limits<T>;
+    if (b > 0 ? a < static_cast<T>(Limits::min() + b) : a > static_cast<T>(Limits::max() + b)) return std::nullopt;
+    return static_cast<T>(a - b);
+}
+
+/// Empty for a division by zero, and for the smallest number divided by -1.
+template <class T>
+constexpr std::optional<T> checked_div(T a, std::common_type_t<T> b) {
+    static_assert(detail::is_checked_integer_v<T>, "checked_div takes integers");
+    if (b == 0) return std::nullopt;
+    if constexpr (std::is_signed_v<T>) if (b == -1 && a == std::numeric_limits<T>::min()) return std::nullopt;
+    return static_cast<T>(a / b);
+}
+
+template <class T>
+constexpr std::optional<T> checked_mul(T a, std::common_type_t<T> b) {
+    static_assert(detail::is_checked_integer_v<T>, "checked_mul takes integers");
+    using Limits = std::numeric_limits<T>;
+    if (a == 0 || b == 0) return T{};
+    bool overflow = false;
+    if (a > 0) overflow = b > 0 ? a > static_cast<T>(Limits::max() / b) : b < static_cast<T>(Limits::min() / a);
+    else overflow = b > 0 ? a < static_cast<T>(Limits::min() / b) : b < static_cast<T>(Limits::max() / a);
+    if (overflow) return std::nullopt;
+    return static_cast<T>(a * b);
+}
+
+template <class T>
+constexpr T saturating_add(T a, std::common_type_t<T> b) {
+    if (const auto sum = checked_add(a, b)) return *sum;
+    return b > 0 ? std::numeric_limits<T>::max() : std::numeric_limits<T>::min();
+}
+template <class T>
+constexpr T saturating_sub(T a, std::common_type_t<T> b) {
+    if (const auto difference = checked_sub(a, b)) return *difference;
+    return b > 0 ? std::numeric_limits<T>::min() : std::numeric_limits<T>::max();
+}
+template <class T>
+constexpr T saturating_mul(T a, std::common_type_t<T> b) {
+    if (const auto product = checked_mul(a, b)) return *product;
+    return (a < 0) == (b < 0) ? std::numeric_limits<T>::max() : std::numeric_limits<T>::min();
+}
+
+// Computed on unsigned long long, where overflow is defined.
+template <class T>
+constexpr T wrapping_add(T a, std::common_type_t<T> b) { return static_cast<T>(static_cast<unsigned long long>(a) + static_cast<unsigned long long>(b)); }
+template <class T>
+constexpr T wrapping_sub(T a, std::common_type_t<T> b) { return static_cast<T>(static_cast<unsigned long long>(a) - static_cast<unsigned long long>(b)); }
+template <class T>
+constexpr T wrapping_mul(T a, std::common_type_t<T> b) { return static_cast<T>(static_cast<unsigned long long>(a) * static_cast<unsigned long long>(b)); }
+
+/// Integer whose operations throw std::overflow_error instead of overflowing,
+/// and std::domain_error for a division by zero.
+template <class T>
+class Checked {
+    static_assert(detail::is_checked_integer_v<T>, "Checked holds an integer");
+    T value_ = 0;
+
+    static constexpr T unwrap(std::optional<T> result) {
+        if (!result) throw std::overflow_error("CXXE: integer overflow");
+        return *result;
+    }
+    static constexpr void require_divisor(T b) {
+        if (b == 0) throw std::domain_error("CXXE: division by zero");
+    }
+
+public:
+    using value_type = T;
+
+    constexpr Checked() = default;
+    /// The value must fit: Checked<std::uint8_t>(300) throws std::out_of_range.
+    template <class U, class = std::enable_if_t<detail::is_checked_integer_v<U>>>
+    constexpr Checked(U value) : value_(narrow<T>(value)) {}
+
+    constexpr T get() const { return value_; }
+    constexpr explicit operator T() const { return value_; }
+
+    constexpr Checked& operator+=(Checked b) { value_ = unwrap(checked_add(value_, b.value_)); return *this; }
+    constexpr Checked& operator-=(Checked b) { value_ = unwrap(checked_sub(value_, b.value_)); return *this; }
+    constexpr Checked& operator*=(Checked b) { value_ = unwrap(checked_mul(value_, b.value_)); return *this; }
+    constexpr Checked& operator/=(Checked b) { require_divisor(b.value_); value_ = unwrap(checked_div(value_, b.value_)); return *this; }
+    constexpr Checked& operator%=(Checked b) {
+        require_divisor(b.value_);
+        if constexpr (std::is_signed_v<T>) if (b.value_ == -1) { value_ = 0; return *this; }
+        value_ = static_cast<T>(value_ % b.value_);
+        return *this;
+    }
+    constexpr Checked& operator++() { return *this += Checked(1); }
+    constexpr Checked& operator--() { return *this -= Checked(1); }
+    constexpr Checked operator++(int) { Checked old = *this; ++*this; return old; }
+    constexpr Checked operator--(int) { Checked old = *this; --*this; return old; }
+    constexpr Checked operator-() const { return Checked() -= *this; }
+    constexpr Checked operator+() const { return *this; }
+
+    friend constexpr Checked operator+(Checked a, Checked b) { return a += b; }
+    friend constexpr Checked operator-(Checked a, Checked b) { return a -= b; }
+    friend constexpr Checked operator*(Checked a, Checked b) { return a *= b; }
+    friend constexpr Checked operator/(Checked a, Checked b) { return a /= b; }
+    friend constexpr Checked operator%(Checked a, Checked b) { return a %= b; }
+
+    friend constexpr bool operator==(Checked a, Checked b) { return a.value_ == b.value_; }
+    friend constexpr bool operator!=(Checked a, Checked b) { return a.value_ != b.value_; }
+    friend constexpr bool operator<(Checked a, Checked b) { return a.value_ < b.value_; }
+    friend constexpr bool operator>(Checked a, Checked b) { return a.value_ > b.value_; }
+    friend constexpr bool operator<=(Checked a, Checked b) { return a.value_ <= b.value_; }
+    friend constexpr bool operator>=(Checked a, Checked b) { return a.value_ >= b.value_; }
+
+    friend std::ostream& operator<<(std::ostream& out, Checked value) { return out << +value.value_; }
+};
+
+template <class T>
+Checked(T) -> Checked<T>;
+
+} // namespace stde
+
+template <class T>
+struct std::hash<stde::Checked<T>> {
+    std::size_t operator()(stde::Checked<T> value) const noexcept { return std::hash<T>()(value.get()); }
+};
+
+#endif // CXXE_STDE_CHECKED
