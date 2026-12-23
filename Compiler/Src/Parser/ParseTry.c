@@ -45,7 +45,7 @@ int parse_try(Parser *p, int64_t parent, size_t i, size_t b) {
     const TokenVec *tv = &p->ir->tokens;
     size_t start, last;
     int64_t n;
-    if (i >= b || tok_is(tv, i + 1, "{") || tok_is(tv, i + 1, ":")) return 0;
+    if (i >= b || tok_is(tv, i + 1, "{") || tok_is(tv, i + 1, ":") || tv->v[i + 1].kind == TK_PP) return 0;
     if (tok_is_word(tv, i + 1) && tok_is(tv, i + 2, "{")) return 0; /* try MACRO { */
     start = start_of_statement(p, i);
     last = tok_expr_end(tv, i + 1, b);
