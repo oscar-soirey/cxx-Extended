@@ -122,6 +122,8 @@ typedef enum {
     N_PARALLEL_FOR,
     N_LOCK,         /* lock (mutex) { } */
     N_SAFE,       /* the word safe or unsafe */
+    N_TRY,        /* statement whose value is `try f()`; tok_a: `try`, tok_b: last token of f()  */
+    N_TRY_VALUE,  /* try f() */
     N_SAFE_CHECK, /* expression checked at run time; aux: SafeCheck */
     N_UNKNOWN
 } NodeKind;

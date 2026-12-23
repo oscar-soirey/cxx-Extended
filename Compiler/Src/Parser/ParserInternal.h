@@ -103,6 +103,9 @@ size_t parse_property(Parser *p, size_t a, size_t b, const ClassScope *cls);
 /* Parser.c */
 void parse_items(Parser *p, size_t a, size_t b, int64_t parent, ClassScope *cls);
 
+/* ParseTry.c. Returns 0 for a C++ try block. */
+int parse_try(Parser *p, int64_t parent, size_t i, size_t b);
+
 /* ParseOwn.c */
 /* Removes the words `own`, once: see Token.own. */
 void take_own_words(IR *ir);
