@@ -22,4 +22,11 @@ typedef struct {
 /* Arms of a N_MATCH_STMT, in order. Reports malformed ones. Caller frees. */
 size_t match_arms(const IR *ir, const IRNode *node, MatchArm **out);
 
+/* Reports the values of an enum that no arm handles, when there is no
+   `default`. Does nothing if the arms are not the values of a known enum. */
+void check_exhaustive(const IR *ir, const IRNode *node, const MatchArm *arms, size_t n);
+
+/* Is every arm a type, without guard nor default? */
+int only_type_arms(const MatchArm *arms, size_t n);
+
 #endif /* CXXE_SEMA_MATCH_ARMS_H */

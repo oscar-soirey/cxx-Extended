@@ -130,6 +130,17 @@ static void emit_expression(Emit *e, const MatchArm *arms, size_t n, const char 
     if (!always_matches(&arms[n - 1])) put(e, " stde::detail::match_failed();");
 }
 
+/* Is token i in code marked `safe`? */
+static int is_safe_code(const IR *ir, size_t i) {
+    size_t k;
+    int safe = 0;
+    for (k = 0; k < ir->node_count; ++k) { /* an inner word comes after the outer one */
+        const IRNode *s = &ir->nodes[k];
+        if (s->kind == N_SAFE && !(s->flags & NF_EXTERNAL_DECL) && s->tok_a <= i && i <= s->tok_b) safe = (int)s->aux;
+    }
+    return safe;
+}
+
 /* The subject is evaluated once, into cxxe_m<id>. Each arm then declares the
    name of the subject again, as a reference with the type of the pattern. */
 void emit_match(Emit *e, const IRNode *node) {
@@ -138,11 +149,19 @@ void emit_match(Emit *e, const IRNode *node) {
     unsigned id = ++e->unique;
     const char *name = node->name ? node->name : "";
     int simple = (size_t)node->tok_a == subject; /* the bound name is the subject itself */
+    int strict = !node->aux || is_safe_code(e->ir, (size_t)node->first_tok); /* every case must be handled */
     e->needs_runtime = 1;
+    if (strict && n && !always_matches(&arms[n - 1])) check_exhaustive(e->ir, node, arms, n);
     if (!node->aux) putf(e, "%s() ", lambda_intro(e, (size_t)node->first_tok));
     putf(e, "{ [[maybe_unused]] auto&& cxxe_m%u = ", id);
     emit_range(e, subject, (size_t)node->tok_a);
     put(e, ";");
+    if (strict && only_type_arms(arms, n)) { /* only C++ knows the types of a std::variant */
+        size_t k;
+        putf(e, " stde::detail::check_alternatives<stde::detail::remove_cvref_t<decltype(cxxe_m%u)>", id);
+        for (k = 0; k < n; ++k) { put(e, ", "); emit_range(e, arms[k].pat_a, arms[k].pat_b); }
+        put(e, ">();");
+    }
     if (node->aux) emit_statement(e, arms, n, name, id, simple); else emit_expression(e, arms, n, name, id, simple);
     put_trivia(e, (size_t)node->last_tok);
     put(e, node->aux ? "}" : "}()");

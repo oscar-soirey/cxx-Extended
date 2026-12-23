@@ -7,6 +7,7 @@
 #include "Core/Common.h"
 #include "Sema/MatchArms.h"
 #include "Core/Memory.h"
+#include "Core/StrBuf.h"
 
 /* Could a..b be a type? (names, templates, pointers, references) */
 static int looks_like_type(const TokenVec *tv, size_t a, size_t b) {
@@ -122,4 +123,106 @@ size_t match_arms(const IR *ir, const IRNode *node, MatchArm **out) {
     }
     *out = arms;
     return n;
+}
+
+/* ------------------------------------------------------------------------- */
+/* Forgotten cases                                                            */
+/* ------------------------------------------------------------------------- */
+
+/* `Color::Red`, `ui::Color::Red`, `Red`: returns the token of the last name. */
+static size_t enumerator_token(const TokenVec *tv, size_t a, size_t b) {
+    size_t i;
+    if (!tok_is_ident(tv, b)) return TOK_NONE;
+    for (i = a; i < b; ++i) if (!tok_is_ident(tv, i) && !tok_is(tv, i, "::")) return TOK_NONE;
+    return b;
+}
+
+static int has_enumerator(const IR *ir, const IRNode *en, const char *name) {
+    int64_t c;
+    for (c = en->first_child; c >= 0; c = ir->nodes[c].next_sibling)
+        if (ir->nodes[c].kind == N_ENUMERATOR && !strcmp(ir->nodes[c].name, name)) return 1;
+    return 0;
+}
+
+/* Two names for one value (`Last = Blue`): the list of names says nothing. */
+static int has_aliases(const IR *ir, const IRNode *en) {
+    int64_t c;
+    for (c = en->first_child; c >= 0; c = ir->nodes[c].next_sibling) {
+        const char *v = ir->nodes[c].kind == N_ENUMERATOR ? ir->nodes[c].value : NULL;
+        for (; v && *v; ++v) if (isalpha((unsigned char)*v) || *v == '_') {
+            char word[128];
+            size_t k = 0;
+            while ((isalnum((unsigned char)*v) || *v == '_') && k + 1 < sizeof(word)) word[k++] = *v++;
+            word[k] = 0;
+            if (strcmp(word, ir->nodes[c].name) && has_enumerator(ir, en, word)) return 1;
+            if (!*v) break;
+        }
+    }
+    return 0;
+}
+
+/* The enum that has all the names of the arms, -1 when unknown or ambiguous. */
+static int64_t matched_enum(const IR *ir, const size_t *names, size_t n) {
+    const TokenVec *tv = &ir->tokens;
+    int64_t found = -1;
+    size_t i, k;
+    for (i = 0; i < ir->node_count; ++i) {
+        const IRNode *en = &ir->nodes[i];
+        if (en->kind != N_ENUM || (en->flags & NF_FORWARD_DECL)) continue;
+        for (k = 0; k < n; ++k) {
+            int qualified = names[k] > 1 && tok_is(tv, names[k] - 1, "::");
+            if (!has_enumerator(ir, en, tok_text(tv, names[k]))) break;
+            if ((en->flags & NF_ENUM_SCOPED) && qualified && !str_eq(tok_text(tv, names[k] - 2), en->name)) break;
+        }
+        if (k < n) continue;
+        if (found >= 0) return -1;
+        found = (int64_t)i;
+    }
+    return found;
+}
+
+void check_exhaustive(const IR *ir, const IRNode *node, const MatchArm *arms, size_t n) {
+    const TokenVec *tv = &ir->tokens;
+    size_t *names = NULL, count = 0, k, i;
+    int64_t en = -1, c;
+    int booleans = 0, known = n > 0;
+    Str missing;
+    str_init(&missing);
+    for (k = 0; k < n && known; ++k) {
+        size_t next = arms[k].pat_a, a, b;
+        if (!arms[k].is_value) { known = 0; break; }
+        while (known && tok_next_item(tv, &next, arms[k].pat_b, 1, &a, &b)) {
+            size_t name = enumerator_token(tv, a, b);
+            if (a == b && (tok_is(tv, a, "true") || tok_is(tv, a, "false"))) { if (arms[k].guard_a == TOK_NONE) booleans |= tok_is(tv, a, "true") ? 1 : 2; else booleans |= 4; name = a; }
+            if (name == TOK_NONE) known = 0;
+            names = (size_t *)xrealloc(names, (count + 1) * sizeof(*names));
+            names[count++] = arms[k].guard_a == TOK_NONE ? name : TOK_NONE;
+        }
+    }
+    if (known && booleans) {
+        if (!(booleans & 1)) str_put(&missing, "true");
+        if (!(booleans & 2)) { if (missing.len) str_put(&missing, ", "); str_put(&missing, "false"); }
+    } else if (known) {
+        /* an arm with a guard may not run: it handles nothing */
+        for (i = k = 0; i < count; ++i) if (names[i] != TOK_NONE) names[k++] = names[i];
+        count = k;
+        en = count ? matched_enum(ir, names, count) : -1;
+        if (en >= 0 && !has_aliases(ir, &ir->nodes[en]))
+            for (c = ir->nodes[en].first_child; c >= 0; c = ir->nodes[c].next_sibling) {
+                if (ir->nodes[c].kind != N_ENUMERATOR) continue;
+                for (i = 0; i < count && strcmp(tok_text(tv, names[i]), ir->nodes[c].name); ++i) {}
+                if (i < count) continue;
+                if (missing.len) str_put(&missing, ", ");
+                str_put(&missing, ir->nodes[c].name);
+            }
+    }
+    free(names);
+    if (missing.len) ir_die_at(ir, node->first_tok, "match does not handle %s: add the missing cases, or 'default'", missing.data);
+    str_free(&missing);
+}
+
+int only_type_arms(const MatchArm *arms, size_t n) {
+    size_t k;
+    for (k = 0; k < n; ++k) if (arms[k].is_value || arms[k].is_default || arms[k].guard_a != TOK_NONE) return 0;
+    return n > 0;
 }

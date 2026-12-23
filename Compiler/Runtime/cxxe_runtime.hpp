@@ -475,6 +475,22 @@ struct is_variant : std::false_type {};
 template <class... Ts>
 struct is_variant<std::variant<Ts...>> : std::true_type {};
 
+// A match without `default` on a std::variant must handle all its types.
+template <class V>
+struct variant_types;
+template <class... Ts>
+struct variant_types<std::variant<Ts...>> {
+    template <class T, class... Handled>
+    static constexpr bool is_handled = (std::is_same_v<T, remove_cvref_t<Handled>> || ...);
+    template <class... Handled>
+    static constexpr bool all_handled = (is_handled<Ts, Handled...> && ...);
+};
+template <class V, class... Handled>
+constexpr void check_alternatives() {
+    if constexpr (is_variant<V>::value)
+        static_assert(variant_types<V>::template all_handled<Handled...>, "match does not handle every type of the std::variant: add the missing cases, or 'default'");
+}
+
 template <class T, class V>
 bool match_is(const V& value) {
     using P = remove_cvref_t<T>;
