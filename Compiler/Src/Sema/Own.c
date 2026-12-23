@@ -328,7 +328,7 @@ static int known_function_copies(const OwnCheck *o, const Owned *v, const char *
 static int std_function_copies(const TokenVec *tv, size_t name, int member) {
     static const char *const methods[] = { "push_back", "push_front", "push", "insert", "insert_or_assign", "try_emplace", "emplace", "emplace_back", "emplace_front",
         "assign", "send", "set_value", "push_range", NULL };
-    static const char *const functions[] = { "make_pair", "make_tuple", "make_optional", "make_any", "make_unique", "make_shared", "async", "bind", "exchange", NULL };
+    static const char *const functions[] = { "make_pair", "make_tuple", "make_optional", "make_any", "async", "bind", "exchange", NULL };
     return member ? tok_is_any(tv, name, methods) : name >= 2 && tok_is(tv, name - 1, "::") && tok_is(tv, name - 2, "std") && tok_is_any(tv, name, functions);
 }
 
@@ -342,6 +342,13 @@ static void check_argument(OwnCheck *o, const Owned *v, size_t use, size_t a, si
     LocalVar *vars;
     if (open == 0 || close == TOK_NONE) return;
     if (tok_is(tv, open, "(") && tok_is_any(tv, open - 1, operators)) return;
+    if (v->number && !std_function_copies(tv, name, tok_is(tv, name - 1, ".") || tok_is(tv, name - 1, "->"))) { /* reading it, unless a variable is made */
+        start = statement_start(tv, open);
+        for (n = local_variables(tv, start, statement_last(tv, start), &vars), k = 0; k < n; ++k)
+            if (vars[k].name == name && single && !vars[k].reference) check_type(o, v, use, a, b, vars[k].type_a, vars[k].type_b, vars[k].pointer, "in a new variable");
+        free(vars);
+        return;
+    }
 
     /* Type name(data), Type name{data} */
     start = statement_start(tv, open);
@@ -388,6 +395,15 @@ static void check_argument(OwnCheck *o, const Owned *v, size_t use, size_t a, si
     case 1: refuse(o, use, "by a parameter passed by value"); break;
     case 0: return;
     default: break;
+    }
+    if ((tok_is(tv, name, "make_unique") || tok_is(tv, name, "make_shared")) && tok_is(tv, name + 1, "<")) { /* calls the constructor */
+        size_t type = open - 1;
+        const char *constructed;
+        for (type--; tok_is(tv, type, ">"); type--) type = tok_template_open(tv, type, name);
+        constructed = tok_text(tv, type);
+        if (known_function_copies(o, v, constructed, argument_index(tv, open, a), param_name) == 1) refuse(o, use, "by a constructor");
+        if (single && same_type(o, v, name + 2, open - 2, 0)) refuse(o, use, "in a new object");
+        return;
     }
     if (std_function_copies(tv, name, member)) refuse(o, use, "this function keeps a copy");
     if (tok_is(tv, open, "{")) {
@@ -455,7 +471,7 @@ static int enclosing_result(const OwnCheck *o, size_t i, size_t *type_a, size_t 
 static void check_return(OwnCheck *o, const Owned *v, size_t use, size_t a, size_t b, int whole) {
     size_t type_a, type_b, i;
     int getter;
-    if (whole && v->local && v->from <= a) return; /* moved */
+    if (v->number || (whole && v->local && v->from <= a)) return; /* read, or moved */
     if (!enclosing_result(o, use, &type_a, &type_b, &getter)) refuse(o, use, "by return");
     if (getter) return;
     for (i = type_a; i <= type_b; ++i) {
@@ -525,6 +541,7 @@ static void check_own_use(OwnCheck *o, const Owned *v, size_t use, size_t a, siz
     if (tok_is(tv, a - 1, "throw")) { if (!v->local) refuse(o, use, "by throw"); return; }
     if (tok_is(tv, a - 1, ")") && !tok_is(tv, b + 1, "{")) { /* (Type)data */
         size_t cast = tok_match(tv, a - 1);
+        if (v->number) return;
         if (cast != TOK_NONE && cast + 2 <= a - 1 && !(cast > 0 && (is_operand_before(tv, cast - 1) || tok_is_word(tv, cast - 1))) && type_end(tv, cast + 1, a - 2) == a - 1 &&
             !tok_is(tv, a - 2, "&") && !tok_is(tv, a - 2, "*") && !tok_is(tv, a - 2, "void")) check_type(o, v, use, a, b, cast + 1, a - 2, 0, "by a cast");
         return;
@@ -576,6 +593,14 @@ static int is_number_type(const TokenVec *tv, size_t a, size_t b) {
     return 1;
 }
 
+/* Is there a function body around i? A macro may hide the function itself:
+   TEST(a, b) { ... } */
+static int is_in_function(const TokenVec *tv, size_t i) {
+    static const char *const before[] = { ")", "const", "noexcept", "override", "final", "get", "set", NULL };
+    while ((i = enclosing_bracket(tv, i)) != TOK_NONE) if (tok_is(tv, i, "{") && i > 0 && tok_is_any(tv, i - 1, before)) return 1;
+    return 0;
+}
+
 static void add_owned(OwnCheck *o, const LocalVar *l) {
     const TokenVec *tv = o->tv;
     Owned v;
@@ -588,7 +613,7 @@ static void add_owned(OwnCheck *o, const LocalVar *l) {
     v.pointer = l->pointer;
     v.number = l->pointer || is_number_type(tv, l->type_a, l->type_b);
     if (!scope_of(o->ir, l->name, &v.from, &v.to, &parameter)) return; /* function without body */
-    v.local = !l->reference && enclosing_body(o->ir, v.from) >= 0;
+    v.local = !l->reference && (parameter || is_in_function(tv, l->name));
     for (i = l->type_a; i <= l->type_b; ++i) if (tok_is(tv, i, "static") || tok_is(tv, i, "thread_local")) v.local = 0;
     o->names[l->name] = 1;
     o->vars = (Owned *)xrealloc(o->vars, (o->n + 1) * sizeof(*o->vars));
