@@ -7,7 +7,7 @@ to be merged yet.
 
 | C++Extended | Replaces | Uses |
 |---|---|---|
-| `Src/Lexer.cppe` | `Lexer/Lexer.c` | `safe`, properties, `match`, named arguments, decorators, interpolated strings |
+| `Src/Lexer.cppe` | `Lexer/Lexer.c` | `safe`, `own`, properties, `match`, named arguments, decorators, interpolated strings |
 | `Src/IrDump.cppe` | `Ir/IrDump.c` | `safe`, interpolated strings, `??`, `match` |
 | `Src/RuntimeExport.cppe` | `Runtime/RuntimeExport.c` | `safe`, `match` on strings with guards, `??` |
 | `Src/CompareLexers.cppe` | (test tool) | `parallel for`, `<guarded>`, `defer`, `@serializable`, `<json>`, `<stopwatch>`, `<file>` |
