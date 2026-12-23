@@ -25,6 +25,7 @@ jobs:
           - { name: Linux g++, os: ubuntu-latest, cxx: g++, std: c++20 }
           - { name: Linux g++ C++17, os: ubuntu-latest, cxx: g++, std: c++17 }
           - { name: Linux clang++, os: ubuntu-latest, cxx: clang++, std: c++20 }
+          - { name: Linux libc++, os: ubuntu-latest, cxx: clang++, std: c++20, libcxx: true }
           - { name: macOS clang++, os: macos-latest, cxx: clang++, std: c++20 }
           - { name: Windows MSVC, os: windows-latest, cxx: cl, std: c++20 }
     steps:
@@ -38,6 +39,14 @@ jobs:
           cmake -S Compiler -B build -DCMAKE_BUILD_TYPE=Release -DCXXE_WARNINGS_AS_ERRORS=ON
           cmake --build build --config Release --parallel
           cmake --install build --config Release --prefix dist
+      # the standard library of macOS, with a clang++ that uses it
+      - if: matrix.libcxx
+        run: |
+          sudo apt-get update && sudo apt-get install -y libc++-dev libc++abi-dev
+          mkdir -p "$RUNNER_TEMP/libcxx"
+          printf '#!/bin/sh\nexec /usr/bin/clang++ -stdlib=libc++ "$@"\n' > "$RUNNER_TEMP/libcxx/clang++"
+          chmod +x "$RUNNER_TEMP/libcxx/clang++"
+          echo "$RUNNER_TEMP/libcxx" >> "$GITHUB_PATH"
       - name: Test
         run: python Tests/run_tests.py --cxxe dist/cxxe${{ runner.os == 'Windows' && '.exe' || '' }} --cxx ${{ matrix.cxx }} --std ${{ matrix.std }}
       - name: Migration of a C++ project

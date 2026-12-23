@@ -123,8 +123,9 @@ class DynamicValue {
     std::any value_;
 
     template <class T>
-    static constexpr bool accepts = !std::is_same_v<detail::remove_cvref_t<T>, DynamicValue> && !std::is_same_v<detail::remove_cvref_t<T>, std::any> &&
-                                    std::is_copy_constructible_v<std::decay_t<T>>;
+    static constexpr bool accepts = // conjunction: the last test is not even compiled for a DynamicValue
+        std::conjunction_v<std::negation<std::is_same<detail::remove_cvref_t<T>, DynamicValue>>, std::negation<std::is_same<detail::remove_cvref_t<T>, std::any>>,
+                           std::is_copy_constructible<std::decay_t<T>>>;
 
 public:
     DynamicValue() = default;
