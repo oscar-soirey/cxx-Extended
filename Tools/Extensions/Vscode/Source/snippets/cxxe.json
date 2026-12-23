@@ -114,6 +114,23 @@
       "}"
     ]
   },
+  "Own variable": {
+    "prefix": "own",
+    "description": "Variable that cannot be copied",
+    "body": [
+      "own ${1:std::vector<int>} ${2:name} = ${3:value};"
+    ]
+  },
+  "Function with a Result": {
+    "prefix": "result",
+    "description": "Function that returns a value or an error",
+    "body": [
+      "stde::Result<${1:int}> ${2:function}(${3}) {",
+      "\tif (${4:failed}) return stde::error(\"${5:message}\");",
+      "\t$0",
+      "}"
+    ]
+  },
   "Task": {
     "prefix": "spawn",
     "description": "Work on another thread",
