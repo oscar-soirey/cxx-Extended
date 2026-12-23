@@ -8,6 +8,8 @@ the namespace `stde`. They are found without any `-I` option.
 | [`<json>`](#json) | JSON values, files, `@serializable` classes |
 | [`<text>`](#text) | split, join, trim, parse… |
 | [`<file>`](#file) | read and write whole files |
+| [`<result>`](#result) | a value or an error, with `try` |
+| [`<checked>`](#checked) | integers that never overflow silently |
 | [`<event>`](#event) | call functions when something happens |
 | [`<task>`](#task) | work on several threads |
 | [`<channel>`](#channel) | pass values between tasks |
@@ -17,8 +19,8 @@ the namespace `stde`. They are found without any `-I` option.
 | [`<stopwatch>`](#stopwatch) | measure time |
 
 They are ordinary C++17 headers and can also be included from `.cpp` files, with
-`Compiler/stde` in the include path. `<json>` and `<dynamic_list>` also need the
-[runtime](cli.md#runtime).
+`Compiler/stde` in the include path. `<json>`, `<dynamic_list>` and `<result>` also
+need the [runtime](cli.md#runtime).
 
 ## json
 
@@ -124,6 +126,63 @@ int main() {
 `read_text`, `read_lines`, `write_text` and `append_text` throw
 `std::runtime_error` with the path and the reason. `try_read_text` returns a
 `std::optional`.
+
+## result
+
+```cpp
+#include <result>
+
+stde::Result<double> root(double x) {              // error type: std::string by default
+    if (x < 0) return stde::error("negative number");
+    return std::sqrt(x);
+}
+stde::Result<void> check(int age) {                // success or an error
+    if (age < 0) return stde::error("negative age");
+    return {};
+}
+
+int main() {
+    auto r = root(9);
+    if (r) std::cout << *r << "\n";                          // prints 3
+    std::cout << root(-1).error() << "\n";                   // prints negative number
+    std::cout << root(-1).value_or(0) << "\n";               // prints 0
+    std::cout << root(16).map([](double x) { return x + 1; }).value() << "\n"; // prints 5
+    auto n = stde::attempt([] { return std::stoi("x"); });   // exception to error
+    std::cout << n.ok() << check(3).ok() << "\n";            // prints 01
+}
+```
+
+`Result<T, E>` holds a `T` or an `E`. `value()` and `*` throw `stde::ResultError`
+when there is an error, with its text if it is one. `map(f)` transforms the value,
+`map_error(f)` the error, and `and_then(f)` continues with a function that returns a
+`Result`. [`try`](features.md#try-and-result) propagates the error.
+
+## checked
+
+```cpp
+#include <checked>
+
+int main() {
+    stde::Checked<int> n = 2'000'000'000;
+    try { n += n; }
+    catch (const std::overflow_error&) { std::cout << "overflow\n"; }      // prints overflow
+
+    std::cout << stde::checked_add(1, 2).value() << "\n";                  // prints 3
+    std::cout << stde::checked_add(INT_MAX, 1).has_value() << "\n";        // prints 0
+    std::cout << stde::saturating_add(INT_MAX, 1) - INT_MAX << "\n";       // prints 0
+    unsigned char byte = stde::narrow<unsigned char>(200);                 // throws if it does not fit
+    std::cout << int(byte) << "\n";                                        // prints 200
+}
+```
+
+- `Checked<T>`: `+ - * / %` and `++ --` throw `std::overflow_error` instead of
+  overflowing, `std::domain_error` for a division by zero. `get()` gives the number.
+- `checked_add`, `checked_sub`, `checked_mul`, `checked_div`: a `std::optional`, empty
+  when the result does not fit.
+- `saturating_…` stops at the limit of the type; `wrapping_…` starts again from the
+  other end.
+- `narrow<T>(x)` converts a number, and throws `std::out_of_range` if its value would
+  change.
 
 ## event
 
