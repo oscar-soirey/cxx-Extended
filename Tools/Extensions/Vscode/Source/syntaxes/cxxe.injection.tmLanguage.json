@@ -31,6 +31,9 @@
       "include": "#safe"
     },
     {
+      "include": "#own"
+    },
+    {
       "include": "#parallel"
     },
     {
@@ -226,6 +229,11 @@
       "comment": "safe { ... }, safe int f(), safe class A",
       "match": "\\b(safe|unsafe)\\b(?=\\s*\\{|\\s+(?:class|struct|namespace|static|inline|constexpr|virtual|explicit|const|void|bool|char|int|unsigned|signed|short|long|float|double|auto|decltype|template|@|~|[A-Za-z_][\\w:]*(?:<[^;{}()]*>)?[\\s*&]+[A-Za-z_~][\\w:]*\\s*\\())",
       "name": "storage.modifier.safe.cxxe"
+    },
+    "own": {
+      "comment": "own Type name",
+      "match": "\\bown\\b(?=\\s+(?:const\\s+)?[A-Za-z_:][\\w:]*(?:<[^;{}()]*>)?(?:\\s+(?:long|int|char|double|const))*[\\s*&]+(?:\\[|[A-Za-z_]\\w*\\s*(?:[;=({,):\\[]|$)))",
+      "name": "storage.modifier.own.cxxe"
     },
     "parallel": {
       "patterns": [
