@@ -103,6 +103,10 @@ static const char *builtin_doc(const char *word) {
         return "**safe** function, class or { block }\n\nVerifies memory accesses: indexes and pointers at run time "
                "(`stde::SafetyError`), moves, references and data races at translation. **unsafe** is the way out.";
     if (!strcmp(word, "unsafe")) return "**unsafe** { ... }\n\nOrdinary C++ inside `safe` code.";
+    if (!strcmp(word, "own")) return "**own** Type name\n\nThe variable can be moved and referred to, but not copied.";
+    if (!strcmp(word, "try"))
+        return "**try** f()\n\nGives the value of a `stde::Result`, `std::optional` or `std::expected`, or returns its error "
+               "from the function: `auto x = try f();`";
     if (!strcmp(word, "spawn"))
         return "**spawn** f(arguments) or **spawn** { ... }\n\nRuns on another thread and gives a `stde::Task`: `get()` waits "
                "for the result. The arguments are copied; a block uses the variables by reference.";
@@ -482,6 +486,7 @@ static void keyword_items(Items *it, const IR *ir, size_t tok) {
     item(it, "dynamic", CK_KEYWORD, "CXXE", builtin_doc("dynamic"), NULL, "3");
     item(it, "safe", CK_KEYWORD, "CXXE", builtin_doc("safe"), NULL, "3");
     item(it, "unsafe", CK_KEYWORD, "CXXE", builtin_doc("unsafe"), NULL, "3");
+    item(it, "own", CK_KEYWORD, "CXXE", builtin_doc("own"), NULL, "3");
     item(it, "spawn", CK_KEYWORD, "CXXE", builtin_doc("spawn"), NULL, "3");
     item(it, "parallel", CK_KEYWORD, "CXXE", builtin_doc("parallel"), NULL, "3");
     item(it, "lock", CK_KEYWORD, "CXXE", builtin_doc("lock"), NULL, "3");
