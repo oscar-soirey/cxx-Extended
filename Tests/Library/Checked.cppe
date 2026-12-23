@@ -1,0 +1,63 @@
+// <checked>
+#include "check.hpp"
+#include <checked>
+#include <cstdint>
+#include <limits>
+#include <sstream>
+#include <unordered_set>
+
+constexpr int big = std::numeric_limits<int>::max(), small = std::numeric_limits<int>::min();
+
+// every pair of 8-bit numbers, compared with a computation on int
+template <class T>
+bool exhaustive() {
+    using L = std::numeric_limits<T>;
+    for (int a = L::min(); a <= L::max(); ++a) for (int b = L::min(); b <= L::max(); ++b) {
+        const T x = static_cast<T>(a), y = static_cast<T>(b);
+        const auto fits = [](int n) { return n >= L::min() && n <= L::max(); };
+        const auto clamp = [](int n) { return static_cast<T>(n < L::min() ? L::min() : n > L::max() ? L::max() : n); };
+        const auto add = stde::checked_add(x, y), sub = stde::checked_sub(x, y), mul = stde::checked_mul(x, y), div = stde::checked_div(x, y);
+        if (add.has_value() != fits(a + b) || (add && *add != a + b)) return false;
+        if (sub.has_value() != fits(a - b) || (sub && *sub != a - b)) return false;
+        if (mul.has_value() != fits(a * b) || (mul && *mul != a * b)) return false;
+        if (div.has_value() != (b != 0 && fits(a / b)) || (div && *div != a / b)) return false;
+        if (stde::saturating_add(x, y) != clamp(a + b) || stde::saturating_sub(x, y) != clamp(a - b) || stde::saturating_mul(x, y) != clamp(a * b)) return false;
+        if (stde::wrapping_add(x, y) != static_cast<T>(a + b) || stde::wrapping_sub(x, y) != static_cast<T>(a - b) || stde::wrapping_mul(x, y) != static_cast<T>(a * b)) return false;
+    }
+    return true;
+}
+
+int main() {
+    CHECK(exhaustive<std::int8_t>() && exhaustive<std::uint8_t>());
+    CHECK(!stde::checked_add(big, 1) && *stde::checked_add(big, -1) == big - 1 && !stde::checked_mul(small, -1) && !stde::checked_div(small, -1));
+    CHECK(stde::wrapping_add(big, 1) == small && stde::saturating_mul(small, 2) == small);
+
+    CHECK(stde::narrow<std::uint8_t>(255) == 255 && stde::narrow<int>(3.0) == 3);
+    CHECK_THROWS(std::out_of_range, stde::narrow<std::uint8_t>(256));
+    CHECK_THROWS(std::out_of_range, stde::narrow<unsigned>(-1));
+    CHECK_THROWS(std::out_of_range, stde::narrow<int>(3.5));
+    CHECK_THROWS(std::out_of_range, stde::narrow<int>(1e30));
+    CHECK_THROWS(std::out_of_range, stde::narrow<int>(std::numeric_limits<double>::quiet_NaN()));
+    CHECK_THROWS(std::out_of_range, stde::narrow<std::int64_t>(9223372036854775808.0));
+
+    stde::Checked<int> n = big;
+    CHECK_THROWS(std::overflow_error, n + 1);
+    CHECK_THROWS(std::overflow_error, ++n);
+    CHECK_THROWS(std::overflow_error, -stde::Checked<int>(small));
+    CHECK_THROWS(std::domain_error, n / 0);
+    CHECK_THROWS(std::domain_error, n % 0);
+    CHECK_THROWS(std::out_of_range, stde::Checked<std::uint8_t>(300));
+    CHECK(n.get() == big && (n - 1 < n) && n == big && stde::Checked<int>(small) % -1 == 0);
+    stde::Checked<std::size_t> size = 0;
+    CHECK_THROWS(std::overflow_error, size - 1);
+    size += 3;
+    size *= 2;
+    CHECK(size-- == 6 && size == 5 && 1 + size == 6);
+    std::ostringstream out;
+    out << stde::Checked<std::uint8_t>(65);
+    CHECK(out.str() == "65");
+    std::unordered_set<stde::Checked<int>> set{n};
+    CHECK(set.count(n) == 1);
+    static_assert((stde::Checked<int>(2) * 3).get() == 6);
+    return 0;
+}
