@@ -469,8 +469,8 @@ static int enclosing_result(const OwnCheck *o, size_t i, size_t *type_a, size_t 
 }
 
 static void check_return(OwnCheck *o, const Owned *v, size_t use, size_t a, size_t b, int whole) {
-    size_t type_a, type_b, i;
-    int getter;
+    size_t type_a = 1, type_b = 0, i;
+    int getter = 0;
     if (v->number || (whole && v->local && v->from <= a)) return; /* read, or moved */
     if (!enclosing_result(o, use, &type_a, &type_b, &getter)) refuse(o, use, "by return");
     if (getter) return;
