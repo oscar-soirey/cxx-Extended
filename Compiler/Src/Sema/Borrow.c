@@ -1227,7 +1227,7 @@ static size_t walk_statement(Walk *w, size_t i, size_t last) {
     if (tok_is(tv, i, "if") && (tok_is(tv, i + 1, "(") || tok_is(tv, i + 1, "constexpr"))) return walk_if(w, i, last);
     if (tok_is(tv, i, "for") && tok_is(tv, i + 1, "(")) return walk_for(w, i, last);
     if (tok_is(tv, i, "switch")) return walk_switch(w, i, last);
-    if (tok_is(tv, i, "try")) return walk_try(w, i, last);
+    if (tok_is(tv, i, "try") && tok_is(tv, i + 1, "{")) return walk_try(w, i, last);
     if (tok_is(tv, i, "while") || tok_is(tv, i, "do")) {
         uint8_t *visible = begin_scope(w, &n);
         Loop loop;

@@ -108,7 +108,7 @@ static int has_emitter(const IR *ir, const IRNode *n) {
     switch (n->kind) {
     case N_DECORATOR: case N_CUSTOM_DECORATOR: case N_PROPERTY: case N_GET_MEMBER: case N_MATCH_STMT:
     case N_DEFER_STMT: case N_NULL_SAFE: case N_COALESCE: case N_INTERP_STRING: case N_SAFE: case N_SAFE_CHECK:
-    case N_SPAWN: case N_PARALLEL: case N_PARALLEL_FOR: case N_LOCK:
+    case N_SPAWN: case N_PARALLEL: case N_PARALLEL_FOR: case N_LOCK: case N_TRY: case N_TRY_VALUE:
         return 1;
     case N_INCLUDE:
         return includes_cxxe_header(n);
@@ -140,6 +140,8 @@ static void emit_node(Emit *e, const IRNode *n) {
     case N_PARALLEL_FOR: emit_parallel_for(e, n); break;
     case N_LOCK: emit_lock(e, n); break;
     case N_SAFE_CHECK: emit_safe_check(e, n); break;
+    case N_TRY: emit_try(e, n); break;
+    case N_TRY_VALUE: emit_try_value(e, n); break;
     case N_PROPERTY_ACCESS: case N_ASSIGN_EXPR: case N_UNARY_EXPR: emit_property_operation(e, n); break;
     case N_FUNCTION: case N_METHOD: emit_decorated_function(e, n); break;
     case N_FUNC_CALL: if (is_factory_call(n)) emit_factory_call(e, n); else emit_named_call(e, n); break;
@@ -262,8 +264,8 @@ static void copy_tokens(Emit *e, size_t a, size_t b) {
 static void emit_ordered(Emit *e, size_t k) {
     const IRNode *n = &e->ir->nodes[e->order[k]];
     size_t floor = e->floor;
-    /* a check covers the same tokens as the expression it wraps */
-    if (n->kind == N_SAFE_CHECK) e->floor = k + 1;
+    /* these cover the tokens that they emit themselves */
+    if (n->kind == N_SAFE_CHECK || n->kind == N_TRY) e->floor = k + 1;
     emit_node(e, n);
     e->floor = floor;
 }
@@ -279,6 +281,7 @@ void emit_range(Emit *e, size_t a, size_t b) {
         size_t first = (size_t)n->first_tok, last = (size_t)n->last_tok;
         if (first > b) break;
         if (first < cursor || last > b) continue; /* inside a node already emitted, or wider than the range */
+        if (n->kind == N_TRY && k < e->floor) continue;
         if (n->kind == N_SAFE_CHECK && (k < e->floor || e->no_checks)) continue;
         if (first > cursor) { copy_tokens(e, cursor, first - 1); put_trivia(e, first); }
         emit_ordered(e, k);

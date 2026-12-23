@@ -33,6 +33,11 @@
 #include <utility>
 #include <variant>
 #include <vector>
+#if defined(__has_include)
+#if __has_include(<expected>)
+#include <expected>
+#endif
+#endif
 
 // @experimental("reason") warns at every use, unless the program accepts
 // experimental interfaces.
@@ -1113,6 +1118,41 @@ constexpr void check_index(const I& index, std::size_t size, const char* file, i
     if (static_cast<std::size_t>(index) >= size)
         safety_failure("index " + std::to_string(index) + " is out of range (size " + std::to_string(size) + ")", file, line);
 }
+
+/// Error on its way to the caller: becomes any result type that can hold it.
+template <class E>
+struct [[nodiscard]] Failure {
+    E error;
+    template <class R, class = decltype(R::failure(std::declval<E>()))>
+    operator R() && { return R::failure(std::move(error)); }
+#if defined(__cpp_lib_expected)
+    template <class T, class Other, class = std::enable_if_t<std::is_constructible_v<Other, E>>>
+    operator std::expected<T, Other>() && { return std::unexpected<Other>(Other(std::move(error))); }
+#endif
+};
+struct NoValue {
+    template <class T>
+    operator std::optional<T>() const { return std::nullopt; }
+};
+
+template <class T, class = void>
+struct has_error_method : std::false_type {};
+template <class T>
+struct has_error_method<T, std::void_t<decltype(std::declval<T>().error())>> : std::true_type {};
+
+// try f(): f() is a stde::Result, a std::optional or a std::expected.
+template <class R>
+constexpr bool succeeded(const R& result) {
+    static_assert(has_error_method<const R&>::value || is_optional<R>::value, "try needs a stde::Result, a std::optional or a std::expected");
+    return static_cast<bool>(result);
+}
+template <class R>
+auto propagate(R&& result) {
+    if constexpr (has_error_method<R>::value) return Failure<remove_cvref_t<decltype(std::forward<R>(result).error())>>{std::forward<R>(result).error()};
+    else return NoValue{};
+}
+template <class R>
+auto take(R&& result) -> remove_cvref_t<decltype(*std::forward<R>(result))> { return *std::forward<R>(result); }
 
 /// Value of an `own` variable given to something of type To: a conversion, a
 /// view or a reference, but not a copy.

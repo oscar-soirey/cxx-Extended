@@ -93,6 +93,8 @@ void emit_parallel_for(Emit *e, const IRNode *node);
 void emit_lock(Emit *e, const IRNode *node);
 /* Reports a return, break or goto that would leave a..b, called `place`. */
 void check_jumps(const IR *ir, size_t a, size_t b, const char *place);
+void emit_try(Emit *e, const IRNode *node);
+void emit_try_value(Emit *e, const IRNode *node);
 void emit_safe_check(Emit *e, const IRNode *node);
 
 int is_decorated_function(const IR *ir, const IRNode *n);
