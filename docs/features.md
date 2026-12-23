@@ -219,8 +219,7 @@ int main() {
 ```
 
 With `=>`, `match` is an expression. `as` names the value when it is not a
-simple variable. When nothing matches, the expression throws
-`std::runtime_error`.
+simple variable.
 
 ```cpp
 int roll() { return 6; }
@@ -234,6 +233,22 @@ int main() {
     std::cout << text << "\n"; // prints win
 }
 ```
+
+Without `default`, forgetting a value of an enum or a type of a `std::variant` is
+an error in an expression, and in the statements of [safe code](#safe-code):
+
+```cpp error
+enum class Light { Red, Orange, Green };
+bool can_go(Light light) {
+    return match light {            // match does not handle Orange
+        case Light::Red => false;
+        case Light::Green => true;
+    };
+}
+```
+
+On other values, such as numbers, an expression without `default` throws
+`std::runtime_error` when nothing matches.
 
 `break` and `continue` inside a case belong to the enclosing loop.
 
@@ -345,6 +360,101 @@ This is not a proof like the one Rust gives. cxxe follows local variables, not
 the members of objects nor what the functions you call do with their arguments,
 and `safe` code can call ordinary C++. The exact rules are in the
 [specification](specification.md#safe-code).
+
+## own
+
+`own` in front of a variable, a field or a parameter gives its value a single
+owner: it can be read, changed, moved and referred to, never copied. It works in
+ordinary code, without `safe`.
+
+```cpp
+#include <numeric>
+
+int total(const std::vector<int>& v) { return std::accumulate(v.begin(), v.end(), 0); }
+std::vector<int> doubled(own std::vector<int> v) {    // takes the vector, not a copy
+    for (int& x : v) x *= 2;
+    return v;                                         // moved out
+}
+
+int main() {
+    own std::vector<int> data = {1, 2, 3};
+    data.push_back(4);
+    std::cout << total(data) << "\n";                 // prints 10
+    std::vector<int> result = doubled(std::move(data));
+    std::cout << result.back() << "\n";               // prints 8
+}
+```
+
+```cpp error
+void f(std::vector<int> v);
+void g() {
+    own std::vector<int> data = {1, 2, 3};
+    f(data);                // the parameter would be a copy
+}
+```
+
+```cpp error
+void f(std::vector<int> v);
+void g() {
+    own std::vector<int> data = {1, 2, 3};
+    f(std::move(data));
+    data.push_back(1);      // used after being moved
+}
+```
+
+A class with an `own` field can be moved, not copied:
+
+```cpp
+struct Image {
+    std::string name;
+    own std::vector<unsigned char> pixels;
+};
+
+int main() {
+    Image a{name="cat", pixels={1, 2, 3}};
+    Image b = std::move(a);          // Image b = a; would be an error
+    std::cout << b.pixels.size() << "\n"; // prints 3
+}
+```
+
+The [specification](specification.md#own) lists what counts as a copy.
+
+## try and Result
+
+A function that can fail returns a [`stde::Result`](stdlib.md#result): a value or
+an error. `try` in front of a call gives the value, or returns the error to the
+caller.
+
+```cpp
+#include <result>
+#include <text>
+
+stde::Result<int> parse_port(const std::string& text) {
+    int port = stde::parse<int>(text) ?? 0;
+    if (port < 1 || port > 65535) return stde::error($"'{text}' is not a port");
+    return port;
+}
+
+stde::Result<std::string> address(const std::string& host, const std::string& port) {
+    int number = try parse_port(port);       // on error, returns it from address()
+    return $"{host}:{number}";
+}
+
+int main() {
+    std::cout << address("localhost", "80").value() << "\n";   // prints localhost:80
+    auto wrong = address("localhost", "web");
+    if (!wrong) std::cout << wrong.error() << "\n";            // prints 'web' is not a port
+    std::cout << (parse_port("x") ?? 8080) << "\n";            // prints 8080
+}
+```
+
+- `try` is the whole value of a statement: `T x = try f();`, `x = try f();`,
+  `return try f();`, or `try f();` when the value does not matter.
+- It also works on `std::optional`, in a function that returns one, and on
+  `std::expected`.
+- The compiler warns when a `Result` is ignored.
+- `try { … } catch` keeps its C++ meaning, and exceptions still exist: use a
+  `Result` for the failures that the caller must think about.
 
 ## Tasks
 
