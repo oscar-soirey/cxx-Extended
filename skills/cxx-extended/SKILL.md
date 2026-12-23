@@ -1,6 +1,6 @@
 ---
 name: cxx-extended
-description: Write, read, fix and build C++Extended (cxxe) code - .cppe and .hppe files with named arguments, properties, decorators, defer, match, dynamic, ?->, ??, $"strings", safe code, spawn/parallel tasks, reflection and the stde library. Also covers migrating C++ projects to it. Use whenever a project contains .cppe/.hppe files or CXXE.cmake, or the user mentions C++Extended, cxxe or stde.
+description: Write, read, fix and build C++Extended (cxxe) code - .cppe and .hppe files with named arguments, properties, decorators, defer, match, dynamic, ?->, ??, $"strings", safe code, own variables, Result with try, spawn/parallel tasks, reflection and the stde library. Also covers migrating C++ projects to it. Use whenever a project contains .cppe/.hppe files or CXXE.cmake, or the user mentions C++Extended, cxxe or stde.
 ---
 
 # C++Extended
@@ -9,7 +9,7 @@ C++Extended is C++ plus the constructs below. `cxxe` translates `.cppe` to
 standard C++17, then a normal C++ compiler builds it. **Any valid C++ is valid
 C++Extended**: write normal modern C++, and use these constructs where they make
 it shorter. Do not invent others: what is not listed here does not exist (no
-`signal`, `async`, `await`, `fn`, `let`, `import`, optional types `T?`…).
+`signal`, `async`, `await`, `fn`, `let`, `mut`, `import`, optional types `T?`, `f()?`…).
 
 ## Workflow
 
@@ -159,8 +159,9 @@ int main() {
   polymorphic classes (`Circle:` performs the cast).
 - `case 1: case 2:` is an error: write `case 1, 2:`.
 - Statement form uses `:`, expression form uses `=>`. Do not mix them.
-- An expression without `default` throws `std::runtime_error` when nothing
-  matches.
+- An expression without `default` must list every enumerator, or every type of the
+  `std::variant` (error otherwise); on other values it throws `std::runtime_error`
+  when nothing matches.
 
 ### Null safety
 
@@ -203,6 +204,52 @@ pointers, `static_cast` to pointer or reference. Use indexes, range-for,
 iterator after its container was modified, returning a reference to a local, writing a
 shared variable in a task or `parallel for` without `lock`/`std::atomic`. Fix the cause
 (copy the value, use an index, reorder) before resorting to `unsafe { }`.
+
+### own
+
+```cpp
+int total(const std::vector<int>& v) { return (int)v.size(); }
+int consume(own std::vector<int> v) { return (int)v.size(); }     // parameters
+struct Image { own std::vector<int> pixels; };                    // fields: Image becomes move-only
+
+int main() {
+    own std::vector<int> data = {1, 2};       // never copied
+    data.push_back(3);
+    int a = total(data);                      // by reference: fine
+    const auto& same = data;                  // fine; `auto copy = data;` is an error
+    int b = same.size() + consume(std::move(data));   // then `data` cannot be used until assigned
+    return a + b - 9;
+}
+```
+
+Errors: passing it by value, `push_back(x)`, capturing `[x]` or `[=]`, `{x}` in a list,
+`spawn f(x)`, returning an `own` field by value. Fix with `std::move(x)` or a reference.
+
+### try and Result
+
+```cpp
+#include <result>
+
+stde::Result<int> parse(const std::string& s) {        // Result<T, E = std::string>, Result<void>
+    if (s.empty()) return stde::error("empty");
+    return (int)s.size();
+}
+stde::Result<int> twice(const std::string& s) {
+    int n = try parse(s);                              // value, or returns the error
+    return n * 2;
+}
+int main() {
+    auto r = twice("");
+    if (!r) std::cout << r.error() << "\n";            // prints empty
+    return (twice("ab") ?? 0) + *twice("a") - 6;       // * and value() throw stde::ResultError on error
+}
+```
+
+`try` is the whole value of a statement (`x = try f();`, `return try f();`, `try f();`),
+never inside a larger expression. The function must return a `Result` (or an optional
+for a `try` on an optional); in a lambda, write the return type. `Result` has no
+`is_ok`, `unwrap` or `expect`: use `ok()`, `value()`, `value_or`, `map`, `map_error`,
+`and_then`.
 
 ### Tasks
 
@@ -305,6 +352,8 @@ All in `stde::`.
 | `<json>` | `Json::parse(text)`, `try_parse`, `Json::object({{"a", 1}})`, `Json::array({1})`, `json["a"][0]`, `.dump(2)`, `.find("a")`, `.contains`, `.push`, `.as_string()` / `as_integer` / `as_double` / `as_bool` / `as_array` / `as_object`, `.get<T>()`; `to_json(x)`, `from_json<T>(json)`; `JsonError` |
 | `<text>` | `split`, `split_words`, `split_lines`, `join(range, ", ")`, `trim`, `replace_all`, `starts_with`, `ends_with`, `contains`, `to_lower`, `to_upper`, `repeat`, `parse<int>("42")` (optional) |
 | `<file>` | `read_text`, `try_read_text` (optional), `read_lines`, `write_text`, `append_text` |
+| `<result>` | `Result<T, E>`, `error(e)`, `attempt(f)`: see above |
+| `<checked>` | `Checked<int>` (throws `std::overflow_error`), `checked_add/sub/mul/div(a, b)` (optional), `saturating_…`, `wrapping_…`, `narrow<T>(x)` |
 | `<task>` | included by `spawn`/`parallel`: `parallel_map(range, f)`, `parallel_reduce(range, identity, op)`, `parallel_sort(first, last)`, `blocking(f)` |
 | `<channel>` | `Channel<T> c(capacity); c.send(x); c.receive()` (optional); `for (auto& x : c)`; `c.close()` |
 | `<guarded>` | `Guarded<T> g; g.lock()->method(); auto a = g.lock(); *a = …; g.with([](auto& x) {…})` |
@@ -318,7 +367,7 @@ All in `stde::`.
 - Macro bodies are not translated: no construct inside `#define`.
 - `#if` is not evaluated: code in both branches must be readable by cxxe.
 - `dynamic` is a reserved type name. `property`, `match`, `defer`, `value`, `get`,
-  `set`, `as`, `safe`, `spawn`, `parallel`, `lock` stay usable as ordinary names.
+  `set`, `as`, `safe`, `own`, `spawn`, `parallel`, `lock` stay usable as ordinary names.
 - To run something when a variable changes, use a property whose `set` calls an
   `stde::Event`.
 
