@@ -287,7 +287,7 @@ extern "C" void tokens_link_brackets(TokenVec* tokens) { link_brackets(std::span
 @bootstrap::c_boundary
 extern "C" void lex_cpp(const uint8_t* bytes, size_t size, TokenVec* out) {
     const std::string_view source(reinterpret_cast<const char*>(bytes), size);
-    const std::vector<Piece> pieces = Scanner(source).scan();
+    own const std::vector<Piece> pieces = Scanner(source).scan();
     auto copy = [&](std::size_t begin, std::size_t end) { return xstrndup0(source.data() + begin, end - begin); };
     out->n = out->cap = pieces.size();
     out->v = static_cast<Token*>(xcalloc(out->cap, sizeof(Token)));
@@ -295,7 +295,7 @@ extern "C" void lex_cpp(const uint8_t* bytes, size_t size, TokenVec* out) {
         const Piece& piece = pieces[i];
         out->v[i] = Token{
             kind=static_cast<std::uint32_t>(piece.kind), line=piece.line, column=piece.column, byte_start=piece.begin, byte_end=piece.end,
-            trivia=copy(piece.trivia, piece.begin), text=copy(piece.begin, piece.end), match=TOKEN_NO_MATCH
+            trivia=copy(piece.trivia, piece.begin), text=copy(piece.begin, piece.end), own=0, match=TOKEN_NO_MATCH
         };
     }
     tokens_link_brackets(out);
