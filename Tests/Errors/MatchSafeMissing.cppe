@@ -1,0 +1,8 @@
+enum class Color { Red, Green };
+void ordinary(Color c) { match c { case Color::Red: ; } }
+safe void f(Color c) {
+    match c { // error: match does not handle Green
+        case Color::Red: ordinary(c);
+    }
+}
+int main() { return 0; }

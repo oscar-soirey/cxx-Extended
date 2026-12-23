@@ -1,0 +1,4 @@
+int f(bool b) {
+    return match b { case true => 1; }; // error: match does not handle false
+}
+int main() { return 0; }

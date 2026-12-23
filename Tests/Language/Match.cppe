@@ -104,6 +104,14 @@ int main() {
     CHECK((match dynamic(3L) { int, long => 1; float, double => 2; default => 3; }) == 1);
     CHECK(__LINE__ == 105);
 
+    // all the values or all the types: no default needed
+    enum class Side { Left, Right };
+    Side side = Side::Right;
+    CHECK((match side { case Side::Left => 1; case Side::Right => 2; }) == 2);
+    CHECK((match (side == Side::Left) as left { case true => 1; case false => 2; }) == 2);
+    std::variant<int, std::string> either = std::string("text");
+    CHECK((match either { int => (std::size_t)either; std::string => either.size(); }) == 4);
+
     // break belongs to the loop, not to match
     int stop = 0;
     for (;; ++stop) { match stop { case 3: break; default: continue; } }
