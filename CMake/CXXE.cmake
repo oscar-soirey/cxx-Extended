@@ -111,6 +111,8 @@ function(cxxe_enable_runtime target)
     if(Threads_FOUND)
         target_link_libraries("${target}" PRIVATE Threads::Threads)
     endif()
+    # <gpu> opens the driver of the graphics card when the program runs.
+    target_link_libraries("${target}" PRIVATE ${CMAKE_DL_LIBS})
 endfunction()
 
 # Place of a file in the generated tree. The layout of the sources is kept, so

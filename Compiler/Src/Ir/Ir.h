@@ -120,6 +120,7 @@ typedef enum {
     N_SPAWN,        /* spawn call / block; aux: the N_PARALLEL that waits for it, or UINT64_MAX */
     N_PARALLEL,     /* parallel { } */
     N_PARALLEL_FOR,
+    N_GPU_FOR,      /* gpu for (...); when its body is another one, both make a single loop */
     N_LOCK,         /* lock (mutex) { } */
     N_SAFE,       /* the word safe or unsafe */
     N_TRY,        /* statement whose value is `try f()`; tok_a: `try`, tok_b: last token of f()  */
@@ -160,11 +161,13 @@ typedef enum {
 #define NF_DECORATOR_VARIADIC  0x00000100u /* N_DECORATOR_TARGET written func(...) */
 #define NF_DECORATOR_LIFECYCLE 0x00000200u /* @deprecated, @since, @experimental */
 #define NF_DECORATOR_SERIALIZE 0x00000400u
+#define NF_DECORATOR_GPU       0x04000000u
 
 /* Decorated declarations */
 #define NF_REGISTERED          0x00000800u
 #define NF_EXPOSED             0x00001000u
 #define NF_SERIALIZABLE        0x00002000u
+#define NF_GPU                 0x02000000u /* function that a gpu for can call */
 
 #define NF_EXTERNAL_DECL       0x00004000u /* imported from an included header: owns no token */
 #define NF_INCLUDE_NEXT        0x00008000u
@@ -199,7 +202,7 @@ typedef struct {
          defer              tok_a, tok_b first and last token of the body
          match              tok_a last token of the subject, tok_b `{`
          spawn, lock,       tok_a, tok_b first and last token of the call or body
-           parallel
+           parallel, gpu for
          safe, unsafe       tok_a..tok_b what the word applies to, aux 1 or 0
          null-safe chains   tok_a the `?->`; coalescing: tok_a the `??` */
     uint64_t tok_a;

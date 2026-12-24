@@ -1,0 +1,351 @@
+// gpu for and @gpu, on every device of the machine and on the processor.
+#include "check.hpp"
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <limits>
+#include <string>
+#include <vector>
+
+struct Vec3 { float x = 0, y = 0, z = 0; };
+struct Particle { Vec3 position, speed; int bounces; std::uint8_t color[4]; };
+struct Pixel { std::uint8_t r, g, b; };
+enum class Kind { Wall, Door = 5 };
+
+@gpu Vec3 operator+(const Vec3& a, const Vec3& b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
+@gpu Vec3 operator*(Vec3 v, float f) {
+    v.x *= f; // the parameter is a copy
+    v.y *= f;
+    v.z *= f;
+    return v;
+}
+@gpu static inline float length(const Vec3& v) { return std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z); }
+@gpu int escape(float cx, float cy, int limit = 50) {
+    float x = 0, y = 0;
+    for (int n = 0; n < limit; ++n) {
+        if (x * x + y * y > 4) return n; // leaves the loop and the function
+        const float next = x * x - y * y + cx;
+        y = 2 * x * y + cy;
+        x = next;
+    }
+    return limit;
+}
+@gpu auto first_factor(int n) -> int {
+    for (int a = 2; a < 40; ++a)
+        for (int b = a; b < 40; ++b) {
+            if (a * b > n) break;
+            if (a * b == n) return a;
+        }
+    return -1;
+}
+@gpu void sort_pair(int& a, int& b) { if (b < a) std::swap(a, b); }
+@gpu float average(const std::vector<float>& values, int i) {
+    if (i == 0 || i + 1 == (int)values.size()) return values[i];
+    return (values[i - 1] + values[i] + values[i + 1]) / 3;
+}
+@gpu int limit() { return 7; }
+@gpu float cost(Kind kind) {
+    return match kind {
+        case Kind::Wall => 1000.0f;
+        case Kind::Door => 2.0f;
+    };
+}
+@gpu int grade(int v) {
+    match v {
+        case 0: return -1;
+        case 1, 2, 3: return 1;
+        case 4 ... 9 if (v % 2 == 0): return 2;
+    }
+    return 3;
+}
+
+class World {
+    std::vector<float> heights;
+    float gravity = 2;
+
+public:
+    struct { std::vector<int> cells; int width = 4; } map;
+    explicit World(int n) : heights(n, 1.0f) { map.cells.resize(n); }
+    float update(float dt) {
+        float total = 0;
+        gpu for (std::size_t i = 0; i < heights.size(); ++i) {
+            heights[i] -= gravity * dt;
+            this->map.cells[i] = (int)i * map.width;
+            total += heights[i];
+        }
+        return total;
+    }
+};
+
+template <class T> T sum_of(const std::vector<T>& values) {
+    T total = 0;
+    gpu for (T v : values) total += v;
+    return total;
+}
+
+int statements() {
+    const int n = 1000;
+    std::vector<int> out(n), other(n);
+    gpu for (int i = 0; i < n; ++i) { // every kind of loop and jump
+        int total = 0;
+        for (int j = 0; j < 20; ++j) {
+            if (j % 2) continue;
+            if (j > i) break;
+            total += j;
+        }
+        int k = i;
+        while (k > 10) k /= 2;
+        do { total += 100; k--; } while (k > 5);
+        if (int rest = i % 3; rest == 0) total++;
+        else if (rest == 1) total += 2;
+        else { total += 3; }
+        out[i] = total;
+    }
+    for (int i = 0; i < n; ++i) {
+        int total = 0, k = i;
+        for (int j = 0; j < 20 && j <= i; j += 2) total += j;
+        while (k > 10) k /= 2;
+        do { total += 100; k--; } while (k > 5);
+        CHECK(out[i] == total + i % 3 + 1);
+    }
+    std::vector<int> kept(n, -1);
+    gpu for (int i = 0; i < n; ++i) {
+        if (i % 2) continue; // next turn
+        kept[i] = i;
+    }
+    CHECK(kept[10] == 10 && kept[11] == -1);
+    // only the necessary side of && || ?: is computed
+    gpu for (int i = 0; i < n; ++i) {
+        bool same = i > 0 && kept[i - 1] == i - 1;
+        bool end = i + 1 >= n || kept[i + 1] >= 0;
+        other[i] = (same ? 1 : 0) + (end ? 10 : 0) + (i == 0 ? 100 : kept[i - 1]);
+        out[i] = i > 0 && first_factor(kept[i - 1] < 0 ? 4 : kept[i - 1]) == 2;
+    }
+    CHECK(other[0] == 100 && other[1] == 11 && other[2] == -1 && other[999] == 11 + 998);
+    CHECK(out[0] == 0 && out[2] == 1 && out[7] == 1);
+    gpu for (int i = 5; i < 5; ++i) out[0] = 99; // no turn
+    gpu for (int i = 0; i < n; ++i) { ++i; out[i - 1] = i * 2; } // the variable belongs to the turn
+    CHECK(out[0] == 2 && out[7] == 16);
+    return 0;
+}
+
+int headers() {
+    std::vector<int> v(100, 0);
+    gpu for (int i = 99; i >= 50; i -= 3) v[i] = i;
+    CHECK(v[99] == 99 && v[98] == 0 && v[51] == 51 && v[48] == 0);
+    gpu for (auto i = 3u; i <= 5; i++) v[i] = -1;
+    CHECK(v[2] == 0 && v[3] == -1 && v[5] == -1 && v[6] == 0);
+    int grid[6][7];
+    gpu for (int y = 0; y < 6; ++y) gpu for (int x = 6; x >= 0; --x) grid[y][x] = y * 10 + x;
+    CHECK(grid[0][0] == 0 && grid[5][6] == 56 && grid[3][2] == 32);
+    std::array<short, 24> cube{};
+    gpu for (int z = 0; z < 2; ++z) gpu for (int y = 0; y < 3; ++y) gpu for (int x = 0; x < 4; ++x) {
+        if (x == 3) continue;
+        cube[(z * 3 + y) * 4 + x] = (short)(z * 100 + y * 10 + x);
+    }
+    CHECK(cube[0] == 0 && cube[23] == 0 && cube[22] == 122 && cube[13] == 101);
+    const std::vector<int> source = {4, 5, 6};
+    std::vector<int> copy(3);
+    gpu for (int i = 0; i < (int)source.size(); ++i) copy[i] = source[i];
+    gpu for (int& x : copy) x *= 2;
+    gpu for (auto x : copy) x = 0; // copies
+    CHECK(copy == std::vector<int>({8, 10, 12}));
+    return 0;
+}
+
+int types() {
+    const int n = 300;
+    std::vector<std::int8_t> i8(n);
+    std::vector<std::uint8_t> u8(n);
+    std::vector<std::int16_t> i16(n);
+    std::vector<std::uint16_t> u16(n);
+    std::vector<unsigned> u32(n);
+    std::vector<int> i32(n), mixed(n);
+    std::vector<Kind> kinds(n);
+    Kind wanted = Kind::Door;
+    gpu for (int i = 0; i < n; ++i) {
+        i8[i] = i - 150;
+        u8[i] = i * 3;
+        i16[i] = -i * 200;
+        u16[i] = i * 1000;
+        u32[i] = (unsigned)(i - 1) / 2;       // unsigned division
+        i32[i] = (i - 150) / 7 * 1000 + (i - 150) % 7;
+        kinds[i] = i % 2 ? wanted : Kind::Wall;
+    }
+    gpu for (int i = 0; i < n; ++i) {
+        mixed[i] = i8[i] + u8[i] + i16[i] + u16[i];
+        if (kinds[i] == Kind::Door) mixed[i] = ~mixed[i] ^ (i << 3) | 1;
+        mixed[i] += (i - 150) >> 1;
+        mixed[i] += static_cast<int>(i * 0.5f) + int(-1.75f) + (int)std::uint8_t(i + 200) + !i + sizeof(Pixel);
+        u32[i] ^= 0x80000000u >> (i % 32);
+    }
+    for (int i = 0; i < n; ++i) {
+        CHECK(i8[i] == (std::int8_t)(i - 150) && u8[i] == (std::uint8_t)(i * 3) && i16[i] == (std::int16_t)(-i * 200) && u16[i] == (std::uint16_t)(i * 1000));
+        CHECK(u32[i] == ((unsigned)(i - 1) / 2 ^ (0x80000000u >> (i % 32))));
+        CHECK(i32[i] == (i - 150) / 7 * 1000 + (i - 150) % 7);
+        int expected = i8[i] + u8[i] + i16[i] + u16[i];
+        if (i % 2) expected = ~expected ^ (i << 3) | 1;
+        expected += (i - 150) >> 1;
+        expected += static_cast<int>(i * 0.5f) + int(-1.75f) + (int)std::uint8_t(i + 200) + !i + (int)sizeof(Pixel);
+        CHECK(mixed[i] == expected);
+    }
+    // int -> float -> int, and constants written as double
+    std::vector<float> f(n);
+    gpu for (int i = 0; i < n; ++i) f[i] = i * 0.5f + 1.0;
+    CHECK(f[3] == 2.5f);
+    return 0;
+}
+
+int structs() {
+    const int n = 200;
+    std::vector<Particle> particles(n);
+    std::vector<Pixel> pixels(n);
+    std::vector<float> lengths(n);
+    const Vec3 wind{1, 0, -1};
+    const Pixel tint{1, 2, 3};
+    struct { float dt = 0.5f; int steps = 4; } settings;
+    gpu for (int i = 0; i < n; ++i) {
+        auto& p = particles[i];
+        p.position = Vec3{(float)i, 1, 2};
+        p.speed = wind * 2.0f + p.position;
+        for (int s = 0; s < settings.steps; ++s) p.position = p.position + p.speed * settings.dt;
+        p.bounces = i;
+        for (int c = 0; c < 4; ++c) p.color[c] = c * i;
+        p.color[1] += 1;
+        lengths[i] = length(p.position);
+        pixels[i].g = i + tint.g;
+        Pixel copy = pixels[i];
+        copy.b = tint.b;
+        pixels[i] = copy;
+    }
+    for (int i = 0; i < n; ++i) {
+        const auto& p = particles[i];
+        CHECK(p.position.x == i + 2 * (2.0f + i) && p.position.y == 3 && p.position.z == 2);
+        CHECK(p.bounces == i && p.color[0] == 0 && p.color[1] == (std::uint8_t)(i + 1) && p.color[3] == (std::uint8_t)(3 * i));
+        CHECK(std::fabs(lengths[i] - length(p.position)) <= lengths[i] * 1e-6f);
+        CHECK(pixels[i].r == 0 && pixels[i].g == (std::uint8_t)(i + 2) && pixels[i].b == 3);
+    }
+    // arrays and structs in variables
+    std::vector<int> sorted(n);
+    gpu for (int i = 0; i < n; ++i) {
+        int v[4] = {i % 7, i % 5, i % 3};
+        for (int a = 0; a < 4; ++a)
+            for (int b = 0; b < 3; ++b) sort_pair(v[b], v[b + 1]);
+        Vec3 list[2];
+        list[i % 2].y = i;
+        int digits = 0;
+        for (int x : v) digits = digits * 10 + x;
+        sorted[i] = digits + (int)list[1].y * 10000;
+    }
+    CHECK(sorted[6] == 16 && sorted[13] == 136 + 130000);
+    return 0;
+}
+
+int reductions() {
+    std::vector<int> v(100000);
+    int total = 5, product = 1, low = 1000, high = -1000, count = 0;
+    unsigned bits = 0, all = ~0u, parity = 0;
+    bool found = false;
+    float real = 0;
+    std::uint8_t small = 250;
+    gpu for (int i = 0; i < 100000; ++i) {
+        v[i] = (i * 7) % 1000 - 300;
+        total += v[i];
+        if (i < 5) product *= i + 1;
+        low = std::min(low, v[i]);
+        high = std::max(v[i], high);
+        if (v[i] > 0) ++count;
+        bits |= 1u << (i % 20);
+        all &= ~(1u << (i % 3));
+        parity ^= (unsigned)i;
+        found |= i == 77777;
+        real += 0.5f;
+        small += 1;
+    }
+    int expected = 5, positive = 0;
+    unsigned x = 0;
+    for (int i = 0; i < 100000; ++i) { expected += v[i]; positive += v[i] > 0; x ^= (unsigned)i; }
+    CHECK(total == expected && product == 120 && low == -300 && high == 699 && count == positive);
+    CHECK(bits == (1u << 20) - 1 && all == ~7u && parity == x && found && real == 50000 && small == (std::uint8_t)(250 + 100000));
+    // with turns that end early
+    int even = 0;
+    gpu for (int i = 0; i < 101; ++i) {
+        for (int j = 0; j < 3; ++j) if (j == 1) continue; else even += 0;
+        if (i % 2) continue;
+        even += i;
+    }
+    CHECK(even == 2550);
+    float best = -1;
+    gpu for (int i = 0; i < 1; ++i) best = std::max(best, 2.5f);
+    CHECK(best == 2.5f && sum_of(v) == expected - 5 && sum_of(std::vector<float>(70, 1.5f)) == 105);
+    return 0;
+}
+
+int calls() {
+    std::vector<int> image(32 * 20), factors(100);
+    gpu for (int y = 0; y < 20; ++y) gpu for (int x = 0; x < 32; ++x) image[y * 32 + x] = escape(x / 16.0f - 1.5f, y / 10.0f - 1.0f) + escape(0, 0, 3);
+    for (int y = 0; y < 20; ++y) for (int x = 0; x < 32; ++x) CHECK(image[y * 32 + x] == escape(x / 16.0f - 1.5f, y / 10.0f - 1.0f) + 3);
+    gpu for (int i = 0; i < 100; ++i) factors[i] = first_factor(i) + limit();
+    CHECK(factors[35] == 5 + 7 && factors[97] == 6);
+    std::vector<float> a = {1, 2, 6, 4}, b(4);
+    gpu for (int i = 0; i < 4; ++i) b[i] = average(a, i);
+    CHECK(b[0] == 1 && b[1] == 3 && b[2] == 4 && b[3] == 4);
+    World world(64);
+    CHECK(world.update(0.25f) == 32 && world.map.cells[9] == 36);
+    // words used as names
+    int gpu = 3;
+    gpu++;
+    CHECK(gpu == 4);
+    return 0;
+}
+
+int matches() {
+    std::vector<int> a(40);
+    std::vector<float> c(2);
+    gpu for (int i = 0; i < 40; ++i) {
+        int total = 0;
+        for (int j = 0; j < 10; ++j) {
+            match i % 4 as rest {
+                case 0: continue;
+                case 3: break; // leaves the loop
+                default if (rest > j): total += rest;
+                default: total += 100;
+            }
+        }
+        a[i] = grade(i) * 10000 + total + match i { case 5 => 50000; default => 0; };
+    }
+    gpu for (int i = 0; i < 2; ++i) c[i] = cost(i == 0 ? Kind::Wall : Kind::Door);
+    for (int i = 0; i < 40; ++i) {
+        const int grades = i == 0 ? -1 : i < 4 ? 1 : i < 10 && i % 2 == 0 ? 2 : 3, rest = i % 4;
+        CHECK(a[i] == grades * 10000 + (rest == 1 ? 901 : rest == 2 ? 804 : 0) + (i == 5 ? 50000 : 0));
+    }
+    CHECK(c[0] == 1000 && c[1] == 2);
+    return 0;
+}
+
+int run() {
+    if (int r = matches()) return r;
+    if (int r = statements()) return r;
+    if (int r = headers()) return r;
+    if (int r = types()) return r;
+    if (int r = structs()) return r;
+    if (int r = reductions()) return r;
+    return calls();
+}
+
+int main() {
+    CHECK(stde::gpu_use("processor"));
+    if (run()) return 1;
+    CHECK(stde::gpu_report().gpu == 0);
+    for (const auto& device : stde::gpu_devices()) {
+        const auto before = stde::gpu_report();
+        std::printf("%s (%s)\n", device.name.c_str(), device.technology.c_str());
+        CHECK(stde::gpu_use(device.technology));
+        if (run()) return 1;
+        const auto after = stde::gpu_report();
+        if (after.processor != before.processor) std::printf("processor: %s\n", after.reason.c_str());
+        CHECK(after.processor == before.processor && after.gpu > before.gpu);
+    }
+    return 0;
+}

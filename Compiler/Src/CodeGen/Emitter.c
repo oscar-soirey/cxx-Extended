@@ -108,7 +108,7 @@ static int has_emitter(const IR *ir, const IRNode *n) {
     switch (n->kind) {
     case N_DECORATOR: case N_CUSTOM_DECORATOR: case N_PROPERTY: case N_GET_MEMBER: case N_MATCH_STMT:
     case N_DEFER_STMT: case N_NULL_SAFE: case N_COALESCE: case N_INTERP_STRING: case N_SAFE: case N_SAFE_CHECK:
-    case N_SPAWN: case N_PARALLEL: case N_PARALLEL_FOR: case N_LOCK: case N_TRY: case N_TRY_VALUE:
+    case N_SPAWN: case N_PARALLEL: case N_PARALLEL_FOR: case N_GPU_FOR: case N_LOCK: case N_TRY: case N_TRY_VALUE:
         return 1;
     case N_INCLUDE:
         return includes_cxxe_header(n);
@@ -138,6 +138,7 @@ static void emit_node(Emit *e, const IRNode *n) {
     case N_SPAWN: emit_spawn(e, n); break;
     case N_PARALLEL: emit_parallel(e, n); break;
     case N_PARALLEL_FOR: emit_parallel_for(e, n); break;
+    case N_GPU_FOR: emit_gpu_for(e, n); break;
     case N_LOCK: emit_lock(e, n); break;
     case N_SAFE_CHECK: emit_safe_check(e, n); break;
     case N_TRY: emit_try(e, n); break;
@@ -316,13 +317,15 @@ typedef struct {
 } LineSync;
 
 /* #line <line> "<source path>" */
-static void put_line_directive(const LineSync *ls, Str *out, size_t line) {
+static void put_line_directive(const LineSync *ls, Str *out, size_t line) { put_line(out, ls->ir->path, line); }
+
+void put_line(Str *out, const char *path, size_t line) {
     const char *p;
     char num[32];
     if (out->len && out->data[out->len - 1] != '\n') str_ch(out, '\n');
     snprintf(num, sizeof(num), "#line %zu \"", line);
     str_put(out, num);
-    for (p = ls->ir->path; *p; ++p) {
+    for (p = path; *p; ++p) {
         if (*p == '\\' || *p == '"') str_ch(out, '\\');
         str_ch(out, *p);
     }
@@ -395,6 +398,7 @@ static void insert_prelude(const Emit *e, Str *out, size_t at, uint32_t line) {
     if (at && out->data[at - 1] != '\n') str_ch(&full, '\n');
     str_put(&full, "#include \"cxxe_runtime.hpp\"\n");
     if (e->needs_tasks) str_put(&full, "#include <task>\n");
+    if (e->needs_gpu) str_put(&full, "#include <gpu>\n");
     if (e->registry) {
         str_put(&full, "namespace ");
         str_put(&full, e->registry);
@@ -418,6 +422,7 @@ void emit_cpp_to_str(const IR *ir, Str *result) {
     ls.ir = ir;
     emit_init(&e, ir, &out);
     e.registry = registry_namespace(ir);
+    plan_gpu_functions(&e); /* in front of the attributes of the function itself */
     plan_lifecycle_attributes(&e);
     plan_serializers(&e);
     plan_own_members(&e);
@@ -428,7 +433,7 @@ void emit_cpp_to_str(const IR *ir, Str *result) {
     at = out.len;
     if (split < end) { emit_file_range(&e, &ls, split, end - 1); put_trivia(&e, end); }
     if (e.registry) emit_registry(&e);
-    if (e.needs_runtime || e.needs_tasks || e.registry) insert_prelude(&e, &out, at, ir->tokens.v[split].line);
+    if (e.needs_runtime || e.needs_tasks || e.needs_gpu || e.registry) insert_prelude(&e, &out, at, ir->tokens.v[split].line);
 
     emit_free(&e);
     /* Plain C++ is copied byte for byte. Otherwise compiler messages must name

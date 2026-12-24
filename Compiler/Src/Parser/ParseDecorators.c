@@ -24,6 +24,7 @@ void parser_apply_pending(Parser *p, int64_t target) {
     for (i = 0; i < p->pending_decorator_n; ++i) {
         int64_t d = p->pending_decorators[i];
         p->ir->nodes[d].aux = (uint64_t)target;
+        if (p->ir->nodes[d].flags & NF_DECORATOR_GPU) p->ir->nodes[target].flags |= NF_GPU; /* also known by the files that include it */
         ir_add_child(p->ir, target, d);
     }
     p->pending_decorator_n = 0;
@@ -69,6 +70,7 @@ static uint32_t native_decorator_flags(const char *name) {
     if (str_eq(name, "register")) return NF_DECORATOR_NATIVE | NF_DECORATOR_REGISTER;
     if (str_eq(name, "exposed")) return NF_DECORATOR_NATIVE | NF_DECORATOR_EXPOSED;
     if (str_eq(name, "serializable")) return NF_DECORATOR_NATIVE | NF_DECORATOR_SERIALIZE;
+    if (str_eq(name, "gpu")) return NF_DECORATOR_NATIVE | NF_DECORATOR_GPU;
     if (str_eq(name, "deprecated") || str_eq(name, "since") || str_eq(name, "experimental"))
         return NF_DECORATOR_NATIVE | NF_DECORATOR_LIFECYCLE;
     return 0;

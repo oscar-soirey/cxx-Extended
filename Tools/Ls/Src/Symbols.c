@@ -15,7 +15,7 @@
 #define TK(ir, i) ((i) < (ir)->tokens.n ? (ir)->tokens.v[(i)].text : "")
 #define TKIS(ir, i, s) (strcmp(TK(ir, i), (s)) == 0)
 
-const char *const NATIVE_DECORATORS[] = { "register", "exposed", "serializable", "deprecated", "since", "experimental", NULL };
+const char *const NATIVE_DECORATORS[] = { "register", "exposed", "serializable", "gpu", "deprecated", "since", "experimental", NULL };
 
 int is_native_decorator(const char *name) {
     size_t i;

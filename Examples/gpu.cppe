@@ -1,0 +1,51 @@
+// A gravity simulation on the graphics card, whatever its vendor. Without one,
+// the same loops run on the threads of the processor.
+
+#include <cmath>
+#include <iostream>
+#include <vector>
+
+struct Vec2 { float x = 0, y = 0; };
+struct Star { Vec2 position, speed; float mass = 1; };
+
+// @gpu: these functions can be called in a gpu for.
+@gpu Vec2 operator+(Vec2 a, Vec2 b) { return {a.x + b.x, a.y + b.y}; }
+@gpu Vec2 operator*(Vec2 v, float f) { return {v.x * f, v.y * f}; }
+
+/// Acceleration that `other` gives to a star at `place`.
+@gpu Vec2 attraction(Vec2 place, const Star& other) {
+    const Vec2 toward = other.position + place * -1.0f;
+    const float distance2 = toward.x * toward.x + toward.y * toward.y + 0.01f;
+    return toward * (other.mass / (distance2 * std::sqrt(distance2)));
+}
+
+int main() {
+    const int count = 1000;
+    std::vector<Star> start(count);
+    for (int i = 0; i < count; ++i) {
+        const float angle = i * 2.4f, radius = std::sqrt((float)i + 1);
+        start[i].position = {radius * std::cos(angle), radius * std::sin(angle)};
+    }
+
+    stde::GpuArray<Star> stars(start);                    // stays on the card between the loops
+    const float dt = 0.001f;
+    for (int step = 0; step < 20; ++step) {
+        gpu for (int i = 0; i < count; ++i) {
+            Vec2 force;
+            for (int j = 0; j < count; ++j) force = force + attraction(stars[i].position, stars[j]);
+            stars[i].speed = stars[i].speed + force * dt;
+        }
+        gpu for (auto& star : stars) star.position = star.position + star.speed * dt;
+    }
+
+    float energy = 0, fastest = 0;                        // combined by all the turns
+    gpu for (const auto& star : stars) {
+        const float speed2 = star.speed.x * star.speed.x + star.speed.y * star.speed.y;
+        energy += star.mass * speed2 / 2;
+        fastest = std::max(fastest, std::sqrt(speed2));
+    }
+    std::cout << $"energy {energy:.1f}, fastest star {fastest:.2f}\n";
+
+    auto device = stde::gpu_device();
+    std::cout << "computed by " << (device ? device->name : "the processor") << "\n";
+}

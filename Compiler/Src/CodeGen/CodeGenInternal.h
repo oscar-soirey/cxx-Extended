@@ -48,6 +48,7 @@ typedef struct Emit {
     int dynamic_is_a_name; /* the file declares an enumerator called `dynamic` */
     int needs_runtime;
     int needs_tasks;       /* <task> must be included */
+    int needs_gpu;         /* <gpu> too */
     Str *detached;         /* spawn f(name=value): receives the values, or NULL */
     unsigned detached_n;
     char *registry;        /* namespace of this file's register_all(), or NULL */
@@ -68,6 +69,8 @@ void emit_range(Emit *e, size_t a, size_t b);
 char *range_text(Emit *e, size_t a, size_t b);
 /* Trivia in front of token i (comments, line breaks). */
 void put_trivia(Emit *e, size_t i);
+/* #line <line> "<path>", on a line of its own. */
+void put_line(Str *out, const char *path, size_t line);
 void emit_init(Emit *e, const IR *ir, Str *out);
 void emit_free(Emit *e);
 /* Opens a lambda: `[&]` in a function, `[]` elsewhere. */
@@ -91,6 +94,12 @@ void emit_spawn(Emit *e, const IRNode *node);
 void emit_parallel(Emit *e, const IRNode *node);
 void emit_parallel_for(Emit *e, const IRNode *node);
 void emit_lock(Emit *e, const IRNode *node);
+void emit_gpu_for(Emit *e, const IRNode *node);
+/* The parts of the header of a loop (EmitParallel.c): the other side of the
+   comparison a..b, TOK_NONE when it has another form, and the step written by
+   a..b, 0 in this case. */
+size_t loop_limit(const IR *ir, size_t a, size_t b, const char *name, int *inclusive);
+int put_step(Emit *e, size_t a, size_t b, const char *name);
 /* Reports a return, break or goto that would leave a..b, called `place`. */
 void check_jumps(const IR *ir, size_t a, size_t b, const char *place);
 void emit_try(Emit *e, const IRNode *node);
@@ -109,6 +118,8 @@ void plan_lifecycle_attributes(Emit *e);
 /* Attributes of a property, written in front of each accessor. Caller frees. */
 char *property_attributes(Emit *e, const IRNode *prop);
 void plan_serializers(Emit *e);
+/* Writes a second version of the @gpu functions, for the gpu for loops. */
+void plan_gpu_functions(Emit *e);
 void plan_own_members(Emit *e);
 
 #endif /* CXXE_CODE_GEN_CODE_GEN_INTERNAL_H */

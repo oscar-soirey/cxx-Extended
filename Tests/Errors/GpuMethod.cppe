@@ -1,0 +1,5 @@
+struct Vec {
+    float x;
+    @gpu float twice() const { return x * 2; } // error: @gpu cannot be applied to a method
+};
+int main() {}

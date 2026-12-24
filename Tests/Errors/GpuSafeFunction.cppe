@@ -1,0 +1,2 @@
+@gpu safe int half(int x) { return x / 2; } // error: a safe function cannot be @gpu
+int main() {}

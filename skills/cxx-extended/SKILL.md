@@ -277,6 +277,36 @@ int main() {
 `parallel { }`. Use `std::ref(x)` to pass a reference. No `break`/`return` out of
 `parallel`. Prefer this to `std::thread`/`std::async`.
 
+### GPU loops
+
+```cpp
+struct Body { float x, speed; };
+@gpu float square(float v) { return v * v; }      // every function called in a gpu for needs @gpu
+
+int main() {
+    std::vector<float> in(1000, 3), out(1000);
+    float scale = 2, total = 0;
+    gpu for (int i = 0; i < 1000; ++i) out[i] = square(in[i]) * scale;   // same headers as parallel for
+    gpu for (float v : out) total += v;                                  // reduction: only += *= &= |= ^= ++, x = std::min(x, v), std::max
+
+    stde::GpuArray<Body> bodies(100, {0, 1});     // stays on the card between loops
+    for (int s = 0; s < 10; ++s) gpu for (auto& b : bodies) b.x += b.speed;
+
+    std::vector<int> grid(64 * 64), bins(4);
+    gpu for (int y = 0; y < 64; ++y) gpu for (int x = 0; x < 64; ++x) grid[y * 64 + x] = x ^ y;  // one 2D loop
+    gpu for (int v : grid) stde::atomic_add(bins[v % 4], 1);             // several turns, same element
+    return total == 18000 && bodies.vector()[0].x == 10 && bins[0] == 1024 ? 0 : 1;
+}
+```
+
+`<gpu>` is included automatically. Works with every vendor, falls back to the processor.
+Allowed: numbers, structs of numbers, contiguous containers, `<cmath>`, `if`/`for`/`while`/
+`match` on values. Not allowed: pointers, `new`, exceptions, text, printing, lambdas,
+`switch`, methods other than `size()`/`empty()`, named arguments, `break`/`return` out of
+the loop, writing an outer variable (use a reduction). Write `0.1f`, not `0.1`: many
+cards have no `double` and the loop would run on the processor. Debug with
+`CXXE_GPU_LOG=1`; choose with `CXXE_GPU=vulkan` or `stde::gpu_use("vulkan")`.
+
 ### Custom decorators
 
 ```cpp
@@ -355,6 +385,7 @@ All in `stde::`.
 | `<result>` | `Result<T, E>`, `error(e)`, `attempt(f)`: see above |
 | `<checked>` | `Checked<int>` (throws `std::overflow_error`), `checked_add/sub/mul/div(a, b)` (optional), `saturating_…`, `wrapping_…`, `narrow<T>(x)` |
 | `<task>` | included by `spawn`/`parallel`: `parallel_map(range, f)`, `parallel_reduce(range, identity, op)`, `parallel_sort(first, last)`, `blocking(f)` |
+| `<gpu>` | included by `gpu for`/`@gpu`: `GpuArray<T>`, `atomic_add/min/max(place, v)`, `gpu_device()` (optional), `gpu_devices()`, `gpu_use("vulkan")`, `gpu_report()` |
 | `<channel>` | `Channel<T> c(capacity); c.send(x); c.receive()` (optional); `for (auto& x : c)`; `c.close()` |
 | `<guarded>` | `Guarded<T> g; g.lock()->method(); auto a = g.lock(); *a = …; g.with([](auto& x) {…})` |
 | `<event>` | `Event<int> e; Connection c = e.subscribe([](int v) {…}); e(3); c.disconnect();` the subscription ends with `c`: store it, or `detach()` |
@@ -367,7 +398,7 @@ All in `stde::`.
 - Macro bodies are not translated: no construct inside `#define`.
 - `#if` is not evaluated: code in both branches must be readable by cxxe.
 - `dynamic` is a reserved type name. `property`, `match`, `defer`, `value`, `get`,
-  `set`, `as`, `safe`, `own`, `spawn`, `parallel`, `lock` stay usable as ordinary names.
+  `set`, `as`, `safe`, `own`, `spawn`, `parallel`, `gpu`, `lock` stay usable as ordinary names.
 - To run something when a variable changes, use a property whose `set` calls an
   `stde::Event`.
 

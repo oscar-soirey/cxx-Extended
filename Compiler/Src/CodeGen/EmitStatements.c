@@ -17,7 +17,7 @@
 void check_jumps(const IR *ir, size_t a, size_t b, const char *place) {
     const TokenVec *tv = &ir->tokens;
     size_t i, loop_end = 0;
-    int continues = !strcmp(place, "a parallel for"); /* `continue` goes to its next turn */
+    int continues = !strcmp(place, "a parallel for") || !strcmp(place, "a gpu for"); /* `continue` goes to its next turn */
     for (i = a; i <= b; ++i) {
         if (tok_is(tv, i, "for") || tok_is(tv, i, "while") || tok_is(tv, i, "do") || tok_is(tv, i, "switch")) {
             size_t j = i + 1;

@@ -1208,6 +1208,7 @@ static size_t walk_statement(Walk *w, size_t i, size_t last) {
     if (tok_is(tv, i, "safe") && tok_is(tv, i + 1, "{")) i++;
     /* parallel for, parallel { }, lock (m) { }: the same as without the word */
     if (tok_is(tv, i, "parallel") && (tok_is(tv, i + 1, "for") || tok_is(tv, i + 1, "{"))) i++;
+    while (tok_is(tv, i, "gpu") && tok_is(tv, i + 1, "for")) i++;
     if (tok_is(tv, i, "lock") && tok_is(tv, i + 1, "(") && tok_match(tv, i + 1) != TOK_NONE && tok_is(tv, tok_match(tv, i + 1) + 1, "{")) i = tok_match(tv, i + 1) + 1;
     if (tok_is(tv, i, "spawn")) { /* a block needs no `;` */
         size_t block = tok_is(tv, i + 1, "[") ? tok_match(tv, i + 1) + 1 : i + 1;

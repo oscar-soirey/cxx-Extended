@@ -1,0 +1,2 @@
+@gpu float first(const float* values) { return values[0]; } // error: a @gpu function cannot receive a pointer
+int main() {}

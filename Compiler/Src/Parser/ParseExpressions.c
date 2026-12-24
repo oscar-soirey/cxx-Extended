@@ -356,6 +356,7 @@ void add_expr_nodes(Parser *p, int64_t parent, size_t a, size_t b) {
         if ((!strcmp(t, "safe") || !strcmp(t, "unsafe")) && at_statement_start(tv, i) && parse_safe_block(p, parent, i, b)) continue;
         if (!strcmp(t, "spawn") && at_operand_start(tv, i) && parse_spawn(p, parent, i, b, at_statement_start(tv, i))) continue;
         if (!strcmp(t, "parallel") && at_statement_start(tv, i) && parse_parallel(p, parent, i, b)) continue;
+        if (!strcmp(t, "gpu") && at_statement_start(tv, i) && parse_gpu_for(p, parent, i, b)) continue;
         if (!strcmp(t, "lock") && at_statement_start(tv, i) && parse_lock(p, parent, i, b)) continue;
         if (!strcmp(t, "try") && parse_try(p, parent, i, b)) continue;
         if (!strcmp(t, "defer") && at_statement_start(tv, i) && parse_defer(p, parent, i, b)) continue;

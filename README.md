@@ -6,7 +6,7 @@
 
 **C++Extended** is C++ with a few things it lacks: named arguments, properties,
 decorators, `defer`, pattern matching, null-safe access, string interpolation,
-reflection, JSON serialization, simple multithreading, and safety inspired by Rust
+reflection, JSON serialization, simple multithreading, loops on the graphics card, and safety inspired by Rust
 where you ask for it: checked memory accesses, single ownership, errors that cannot be
 forgotten.
 
@@ -110,13 +110,14 @@ errors while typing, completion and navigation.
 | [own](docs/features.md#own) | `own std::vector<int> data;`: can be moved and referred to, never copied |
 | [try and Result](docs/features.md#try-and-result) | `int port = try parse(text);` gives the value or returns the error |
 | [Tasks](docs/features.md#tasks) | `spawn f(x)`, `parallel for`, `parallel { }`, `lock (mutex) { }` |
+| [GPU loops](docs/features.md#gpu-loops) | `gpu for (int i = 0; i < n; ++i) out[i] = f(in[i]);`: NVIDIA, AMD, Intel, Apple, without SDK |
 | [Custom decorators](docs/features.md#custom-decorators) | `@retry<NetworkError>(3)` |
 | [Reflection](docs/features.md#reflection) | `@register`, `@exposed`: objects and members by name |
 | [Enums](docs/features.md#enums) | `stde::enum_to_string(Color::Red)` |
 | [Serialization](docs/features.md#serialization) | `@serializable`, `stde::to_json(config)` |
 | [Lifecycle decorators](docs/features.md#lifecycle-decorators) | `@deprecated`, `@since`, `@experimental` |
 | [Headers](docs/features.md#headers) | `.hppe` files with all of this |
-| [Standard library](docs/stdlib.md) | `<json>`, `<text>`, `<file>`, `<result>`, `<checked>`, `<task>`, `<channel>`, `<guarded>`, `<event>`, `<ioutput>`, `<dynamic_list>`, `<stopwatch>` |
+| [Standard library](docs/stdlib.md) | `<json>`, `<text>`, `<file>`, `<result>`, `<checked>`, `<task>`, `<gpu>`, `<channel>`, `<guarded>`, `<event>`, `<ioutput>`, `<dynamic_list>`, `<stopwatch>` |
 
 Signals (`signal:`), described in earlier versions of this page, were
 abandoned: a property with an [`<event>`](docs/stdlib.md#event) does the same.

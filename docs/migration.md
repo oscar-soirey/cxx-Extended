@@ -78,6 +78,7 @@ Change the code little by little; the old and the new styles mix freely.
 | `switch` to turn an enum into text | `stde::enum_to_string(value)` |
 | hand-written JSON | `@serializable` |
 | `std::thread`, `join`, a vector of threads | `spawn`, `parallel for` |
+| CUDA, OpenCL or a compute shader for a simple loop | `gpu for` |
 | `std::lock_guard<std::mutex> l(m);` in a block | `lock (m) { … }` |
 | a function that reads untrusted data | `safe` in front of it |
 

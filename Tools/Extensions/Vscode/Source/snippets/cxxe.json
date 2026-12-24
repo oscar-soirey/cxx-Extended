@@ -114,6 +114,15 @@
       "}"
     ]
   },
+  "GPU loop": {
+    "prefix": "gpufor",
+    "description": "Loop on the graphics card",
+    "body": [
+      "gpu for (${1:int} ${2:i} = 0; ${2:i} < ${3:count}; ++${2:i}) {",
+      "\t$0",
+      "}"
+    ]
+  },
   "Own variable": {
     "prefix": "own",
     "description": "Variable that cannot be copied",

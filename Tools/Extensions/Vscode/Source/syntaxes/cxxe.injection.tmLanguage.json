@@ -246,6 +246,10 @@
           "name": "keyword.control.parallel.cxxe"
         },
         {
+          "match": "\\bgpu\\b(?=\\s+for\\b)",
+          "name": "keyword.control.gpu.cxxe"
+        },
+        {
           "match": "\\block\\b(?=\\s*\\([^;{}]*\\)\\s*\\{)",
           "name": "keyword.control.lock.cxxe"
         }

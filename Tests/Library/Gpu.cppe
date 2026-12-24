@@ -1,0 +1,217 @@
+// <gpu>: mathematics, GpuArray, atomic operations, numbers of 64 bits, on every
+// device of the machine and on the processor.
+#include "check.hpp"
+#include <gpu>
+#include <cmath>
+#include <cstdint>
+#include <limits>
+#include <list>
+#include <vector>
+
+/// Same value, up to a relative error. The functions of a card are less precise.
+bool near(float a, float b, float error = 2e-5f) {
+    if (std::isnan(a) || std::isnan(b)) return std::isnan(a) && std::isnan(b);
+    if (std::isinf(a) || std::isinf(b)) return a == b;
+    return std::fabs(a - b) <= error * std::max(1.0f, std::fabs(b));
+}
+
+constexpr int functions = 32;
+int mathematics() {
+    const int n = 400;
+    std::vector<float> x(n), out(n * functions);
+    for (int i = 0; i < n; ++i) x[i] = (i - 200) * 0.05f;
+    gpu for (int i = 0; i < n; ++i) {
+        const float v = x[i], p = std::abs(v) + 0.01f, u = v / 10.0f;
+        const int o = i * functions;
+        out[o] = std::sqrt(p);
+        out[o + 1] = std::sin(v);
+        out[o + 2] = std::cos(v);
+        out[o + 3] = std::tan(u);
+        out[o + 4] = std::asin(u);
+        out[o + 5] = std::acos(u);
+        out[o + 6] = std::atan(v);
+        out[o + 7] = std::atan2(v, 2.0f - p);
+        out[o + 8] = std::sinh(u);
+        out[o + 9] = std::cosh(u);
+        out[o + 10] = std::tanh(v);
+        out[o + 11] = std::exp(u);
+        out[o + 12] = std::exp2(u);
+        out[o + 13] = std::log(p);
+        out[o + 14] = std::log2(p);
+        out[o + 15] = std::log10(p);
+        out[o + 16] = std::floor(v) + 100 * std::ceil(v);
+        out[o + 17] = std::trunc(v);
+        out[o + 18] = std::round(v * 10) + std::round(v);
+        out[o + 19] = std::pow(p, 1.5f);
+        out[o + 20] = std::pow(v, 3.0f);
+        out[o + 20] += float(std::pow(v, 2)); // a double in C++
+        out[o + 21] = std::pow(u, -2.0f);
+        out[o + 22] = std::fmod(v, 0.7f);
+        out[o + 23] = std::fmin(v, 1.0f) + std::fmax(v, 2.0f);
+        out[o + 24] = std::hypot(v, 3.0f);
+        out[o + 25] = std::cbrt(v);
+        out[o + 26] = std::fma(v, 2.0f, 1.0f);
+        out[o + 27] = std::clamp(v, -1.0f, 1.5f) + std::min(v, 0.5f) - std::max(v, -0.5f);
+        out[o + 28] = std::pow(v, 0.5f);  // not a number when v < 0
+        out[o + 29] = std::isnan(out[o + 28]) + 2 * std::isinf(1.0f / v) + 4 * std::isfinite(v);
+        out[o + 30] = std::abs(i - 200) + sqrtf(4.0f) + std::max<float>(i, 3);
+        out[o + 31] = 1.0f / v;
+    }
+    for (int i = 0; i < n; ++i) {
+        const float v = x[i], p = std::abs(v) + 0.01f, u = v / 10.0f;
+        const float expected[functions] = {std::sqrt(p), std::sin(v), std::cos(v), std::tan(u), std::asin(u), std::acos(u), std::atan(v), std::atan2(v, 2.0f - p),
+            std::sinh(u), std::cosh(u), std::tanh(v), std::exp(u), std::exp2(u), std::log(p), std::log2(p), std::log10(p),
+            std::floor(v) + 100 * std::ceil(v), std::trunc(v), std::round(v * 10) + std::round(v), std::pow(p, 1.5f), std::pow(v, 3.0f) + v * v, std::pow(u, -2.0f),
+            std::fmod(v, 0.7f), std::fmin(v, 1.0f) + std::fmax(v, 2.0f), std::hypot(v, 3.0f), std::cbrt(v), std::fma(v, 2.0f, 1.0f),
+            std::clamp(v, -1.0f, 1.5f) + std::min(v, 0.5f) - std::max(v, -0.5f), std::pow(v, 0.5f),
+            (float)(std::isnan(std::pow(v, 0.5f)) + 2 * std::isinf(1.0f / v) + 4), std::abs(i - 200) + 2 + std::max<float>(i, 3), 1.0f / v};
+        for (int f = 0; f < functions; ++f) {
+            const float got = out[i * functions + f];
+            // the inverse functions of the graphics interfaces are approximations
+            const float error = f >= 3 && f <= 10 ? 3e-3f : f == 21 || f == 19 || f == 20 ? 2e-4f : 3e-5f;
+            if (f == 22 && std::fabs(std::fabs(got - expected[f]) - 0.7f) < 1e-3f) continue; // just before or after a multiple
+            if (!near(got, expected[f], error)) std::fprintf(stderr, "function %d of %g: %.9g instead of %.9g\n", f, v, got, expected[f]);
+            CHECK(near(got, expected[f], error));
+        }
+    }
+    return 0;
+}
+
+int arrays() {
+    stde::GpuArray<float> a(1000, 1.0f), b(1000);
+    for (int step = 0; step < 10; ++step) {
+        gpu for (int i = 0; i < 1000; ++i) b[i] = a[i] * 2;
+        std::swap(a, b);
+    }
+    CHECK(a.vector()[999] == 1024 && b[0] == 512);
+    a[3] = 0; // from the processor, then seen by the GPU
+    float total = 0;
+    gpu for (float v : a) total += v;
+    CHECK(total == 999 * 1024.0f);
+    stde::GpuArray<float> copy = a;
+    gpu for (float& v : a) v = -1;
+    CHECK(copy.vector()[0] == 1024 && a.vector()[0] == -1 && copy.size() == 1000);
+    a.resize(1001, 7);
+    gpu for (std::size_t i = 0; i < a.size(); ++i) a[i] += 1;
+    CHECK(a.vector()[0] == 0 && a.vector()[1000] == 8);
+    const stde::GpuArray<int> constant = {1, 2, 3};
+    int sum = 0;
+    gpu for (int v : constant) sum += v;
+    CHECK(sum == 6);
+    a = stde::GpuArray<float>(std::vector<float>{5});
+    CHECK(a.size() == 1 && a[0] == 5 && !a.empty());
+    // an array follows the device in use
+    const auto device = stde::gpu_device();
+    gpu for (float& v : a) v += 1;
+    CHECK(stde::gpu_use("processor"));
+    gpu for (float& v : a) v += 1;
+    CHECK(stde::gpu_use(device ? device->technology : "processor"));
+    gpu for (float& v : a) v += 1;
+    CHECK(a.vector()[0] == 8);
+    return 0;
+}
+
+struct Cell { int visits; unsigned mask; };
+int atomics() {
+    std::vector<int> histogram(10), order(1000, -1), extremes = {1000, -1000};
+    std::vector<Cell> cells(3);
+    std::vector<unsigned> next(1);
+    gpu for (int i = 0; i < 1000; ++i) {
+        stde::atomic_add(histogram[i % 10], 1);
+        const unsigned place = stde::atomic_add(next[0], 1u);
+        order[place] = i;
+        stde::atomic_add(cells[i % 3].visits, 2);
+        stde::atomic_min(extremes[0], i - 5);
+        stde::atomic_max(extremes[1], i);
+    }
+    for (int count : histogram) CHECK(count == 100);
+    std::vector<char> seen(1000);
+    for (int i : order) { CHECK(i >= 0 && !seen[i]); seen[i] = 1; }
+    CHECK(next[0] == 1000 && cells[0].visits == 668 && cells[2].visits == 666 && extremes[0] == -5 && extremes[1] == 999);
+    return 0;
+}
+
+int memory() {
+    // more turns than a row of groups can hold
+    const int n = 5'000'000;
+    std::vector<int> large(n, 1);
+    long long far = 0;
+    int last = 0;
+    gpu for (int i = 0; i < n; ++i) {
+        large[i] += i;
+        last = std::max(last, i);
+    }
+    for (int i = 0; i < n; ++i) far += large[i];
+    CHECK(far == (long long)n * (n - 1) / 2 + n && last == n - 1);
+    // the same container under two names
+    std::vector<int> v(10, 1);
+    auto& alias = v;
+    const auto& view = v;
+    gpu for (int i = 0; i < 10; ++i) alias[i] = view[i] + v[i];
+    CHECK(v[9] == 2);
+    // what is not written keeps its value
+    gpu for (int i = 0; i < 5; ++i) v[i] = 0;
+    CHECK(v[4] == 0 && v[5] == 2);
+    std::vector<int> nothing;
+    gpu for (int x : nothing) v[0] = x;
+    gpu for (int i = 0; i < 3; ++i) v[i] = (int)nothing.size() + nothing.empty();
+    CHECK(v[0] == 1);
+    return 0;
+}
+
+// A GPU may not have these types: the processor then takes the loop.
+int large_numbers() {
+    const int n = 100;
+    std::vector<double> d(n);
+    std::vector<long long> l(n);
+    std::vector<std::uint64_t> u(n);
+    const double tenth = 0.1;
+    const long long step = 1LL << 33;
+    gpu for (int i = 0; i < n; ++i) d[i] = std::sqrt(i * tenth) + 1.0 / (i + 1);
+    double total = 0;
+    long long sum = 0;
+    gpu for (long long i = 0; i < n; ++i) {
+        l[i] = i * step / 3 - 7;
+        u[i] = ~0ull >> i % 64;
+        u[i] ^= (std::uint64_t)l[i] << 3;
+        sum += l[i];
+    }
+    gpu for (double v : d) total += v;
+    double expected = 0;
+    long long expected_sum = 0;
+    for (int i = 0; i < n; ++i) {
+        CHECK(std::fabs(d[i] - (std::sqrt(i * tenth) + 1.0 / (i + 1))) < 1e-12);
+        CHECK(l[i] == i * step / 3 - 7 && u[i] == ((~0ull >> i % 64) ^ ((std::uint64_t)l[i] << 3)));
+        expected += d[i];
+        expected_sum += l[i];
+    }
+    CHECK(std::fabs(total - expected) < 1e-9 && sum == expected_sum);
+    // two overlapping parts of a container
+    std::vector<int> v(8, 1);
+    int (&start)[4] = *reinterpret_cast<int (*)[4]>(v.data()), (&middle)[4] = *reinterpret_cast<int (*)[4]>(v.data() + 2);
+    gpu for (int i = 0; i < 1; ++i) start[2] = middle[0] + 4;
+    CHECK(v[2] == 5);
+    return 0;
+}
+
+int run() {
+    if (int r = mathematics()) return r;
+    if (int r = arrays()) return r;
+    if (int r = atomics()) return r;
+    return memory();
+}
+
+int main() {
+    CHECK(!stde::gpu_use("no such device") && stde::gpu_use("processor") && !stde::gpu_device());
+    if (run() || large_numbers()) return 1;
+    CHECK(stde::gpu_report().reason == "it was chosen");
+    for (const auto& device : stde::gpu_devices()) {
+        CHECK(stde::gpu_use(device.technology) && stde::gpu_device()->technology == device.technology);
+        const auto before = stde::gpu_report();
+        std::printf("%s (%s)\n", device.name.c_str(), device.technology.c_str());
+        if (run()) return 1;
+        CHECK(stde::gpu_report().processor == before.processor + 1); // chosen in arrays()
+        if (large_numbers()) return 1;
+    }
+    return 0;
+}

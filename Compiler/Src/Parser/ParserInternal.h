@@ -122,5 +122,6 @@ int parse_safe_block(Parser *p, int64_t parent, size_t i, size_t b);
 int parse_spawn(Parser *p, int64_t parent, size_t i, size_t b, int statement);
 int parse_parallel(Parser *p, int64_t parent, size_t i, size_t b);
 int parse_lock(Parser *p, int64_t parent, size_t i, size_t b);
+int parse_gpu_for(Parser *p, int64_t parent, size_t i, size_t b);
 
 #endif /* CXXE_PARSER_PARSER_INTERNAL_H */

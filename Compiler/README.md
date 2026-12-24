@@ -38,6 +38,12 @@ template, are left to the C++ compiler through helpers of the runtime
 | `Driver/` | `Pipeline` chains the stages, `Build` implements `build` and `run` |
 | `Cli/` | command line |
 
+`gpu for` is the only construct written twice: as it is for the processor, and as calls
+that describe it for the graphics card (`CodeGen/EmitGpu.c`). The translation for the
+card itself is done by the program when it runs, in `stde/gpu_detail/`: `trace.hpp`
+records the loop, `source.hpp` and `spirv.hpp` write it in the language of the card,
+and there is one file for each technology.
+
 Conventions: functions used by one file are `static`; the others are declared
 and documented in the header of their module. Includes start from `Src/`
 (`#include "Ir/Ir.h"`). Errors are reported by `ir_die_at(ir, token, "…")`.

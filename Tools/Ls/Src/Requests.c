@@ -113,6 +113,10 @@ static const char *builtin_doc(const char *word) {
     if (!strcmp(word, "parallel"))
         return "**parallel** { ... } waits for the tasks spawned inside.\n\n**parallel for** (...) shares the turns of the loop "
                "between threads.";
+    if (!strcmp(word, "gpu"))
+        return "**gpu for** (...) runs the loop on the graphics card, or on the processor when there is none. An outside variable "
+               "can only be combined: `total += x`, `best = std::max(best, x)`.\n\n**@gpu** (native decorator): the function can be "
+               "called in a `gpu for`.";
     if (!strcmp(word, "lock")) return "**lock** (mutex) { ... }\n\nLocks one or several mutexes during the block.";
     if (!strcmp(word, "dynamic")) return "**dynamic**: value whose type is only known at runtime (`is<T>()`, `as<T>()`, `match`).";
     if (!strcmp(word, "func")) return "**func**: the decorated function, inside a custom decorator body.";
@@ -489,6 +493,7 @@ static void keyword_items(Items *it, const IR *ir, size_t tok) {
     item(it, "own", CK_KEYWORD, "CXXE", builtin_doc("own"), NULL, "3");
     item(it, "spawn", CK_KEYWORD, "CXXE", builtin_doc("spawn"), NULL, "3");
     item(it, "parallel", CK_KEYWORD, "CXXE", builtin_doc("parallel"), NULL, "3");
+    item(it, "gpu", CK_KEYWORD, "CXXE", builtin_doc("gpu"), NULL, "3");
     item(it, "lock", CK_KEYWORD, "CXXE", builtin_doc("lock"), NULL, "3");
     if (tok != SIZE_MAX && in_setter(ir, tok)) item(it, "value", CK_VARIABLE, "assigned value", builtin_doc("value"), NULL, "0");
 }
@@ -633,6 +638,13 @@ static void stde_items(Items *it) {
         { "parallel_map", "std::vector<T> parallel_map(range, f) — results of f on each element (<task>)" },
         { "parallel_reduce", "T parallel_reduce(range, T identity, operation) — combines the elements (<task>)" },
         { "parallel_sort", "void parallel_sort(first, last, less) (<task>)" },
+        { "atomic_add", "T atomic_add(T& place, T value) — place += value in a gpu for; gives the previous value (<gpu>)" },
+        { "atomic_min", "T atomic_min(T& place, T value) (<gpu>)" },
+        { "atomic_max", "T atomic_max(T& place, T value) (<gpu>)" },
+        { "gpu_device", "std::optional<GpuDevice> gpu_device() — the graphics card in use (<gpu>)" },
+        { "gpu_devices", "std::vector<GpuDevice> gpu_devices() (<gpu>)" },
+        { "gpu_use", "bool gpu_use(std::string_view name) — chooses a device by technology or name (<gpu>)" },
+        { "gpu_report", "GpuReport gpu_report() — where the loops have run (<gpu>)" },
         { "to_text", "std::string to_text(const T& value)" },
         { "format_value", "std::string format_value(const T& value, std::string_view spec)" },
         { NULL, NULL } };

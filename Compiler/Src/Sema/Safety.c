@@ -528,6 +528,13 @@ static void check_code(IR *ir, const uint8_t *safe) {
         }
         if (!type_tokens[i]) add_checks(ir, i, first, last);
     }
+    for (k = 0; k < n; ++k) { /* the memory of a graphics card is not checked */
+        const IRNode *node = &ir->nodes[k];
+        if (node->flags & NF_EXTERNAL_DECL) continue;
+        if (node->kind == N_GPU_FOR && safe[node->first_tok]) ir_die_at(ir, node->first_tok, "a gpu for cannot be checked: write it in an 'unsafe { }' block");
+        if (node->kind == N_DECORATOR && (node->flags & NF_DECORATOR_GPU) && safe[ir->nodes[node->aux].last_tok])
+            ir_die_at(ir, node->first_tok, "a safe function cannot be @gpu: its accesses would not be checked there");
+    }
     for (k = 0; k < n; ++k) {
         const IRNode *task = &ir->nodes[k];
         if ((task->kind == N_PARALLEL_FOR || (task->kind == N_SPAWN && !tok_is(tv, (size_t)task->tok_b, ")"))) && !(task->flags & NF_EXTERNAL_DECL) &&

@@ -36,6 +36,10 @@ to it. Its errors refer to the lines of the `.cppe` files.
 
 Arguments after the file of `run` are those of the program.
 
+A program that uses [`gpu for`](features.md#gpu-loops) needs nothing more: it opens the
+driver of the graphics card when it runs. `CXXE_GPU_LOG=1 cxxe run file.cppe` prints
+where its loops run.
+
 ## Translation
 
 ```sh
@@ -87,7 +91,8 @@ g++ -std=c++20 -Igenerated -I<cxxe folder>/stde generated/*.cpp -pthread -o prog
 ```
 
 `runtime header <file>` and `runtime source <file>` write only one of them. The
-runtime needs C++17 and no other library. `-pthread` is for `<ioutput>`.
+runtime needs C++17 and no other library. `-pthread` is for `<task>` and
+`<ioutput>`; with a glibc older than 2.34, `<gpu>` also needs `-ldl`.
 
 ## CMake
 

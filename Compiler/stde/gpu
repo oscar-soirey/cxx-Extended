@@ -1,0 +1,181 @@
+// <gpu> - loops that run on the graphics card.
+//
+//   gpu for (int i = 0; i < n; ++i) out[i] = std::sqrt(in[i]) * scale;
+//   gpu for (float x : values) total += x;              // combined by all the turns
+//
+//   @gpu float square(float x) { return x * x; }        // can be called in a gpu for
+//
+// `gpu for` is C++Extended syntax; this header is included automatically by the
+// files that use it. The loop is translated when the program runs, for the card
+// found then: NVIDIA (CUDA), AMD (HIP), Apple (Metal), and all of them through
+// Vulkan, OpenCL or Direct3D. Nothing has to be installed to build the program,
+// and without a usable GPU the loop runs on the threads of the processor.
+//
+// The containers are copied to the card before the loop, and back after it. To
+// use the same data in several loops, keep it there:
+//
+//   stde::GpuArray<float> positions(1'000'000);         // copied only when needed
+//
+// Environment: CXXE_GPU=vulkan (or cuda, opencl, processor, part of a name...)
+// chooses the device, CXXE_GPU_LOG=1 prints where each loop runs, and why.
+
+#ifndef CXXE_STDE_GPU
+#define CXXE_STDE_GPU
+
+#include "gpu_detail/loop.hpp"
+
+#include <initializer_list>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
+#if defined(_MSC_VER) && !defined(__clang__)
+#include <intrin.h>
+#endif
+
+namespace stde {
+
+/// Values shared by the processor and the GPU. They are copied from one to the
+/// other when they are used there and only if they have changed. Using the same
+/// array from several threads needs a lock.
+template <class T>
+class GpuArray {
+    static_assert(std::is_trivially_copyable_v<T> && !std::is_same_v<T, bool> && !std::is_const_v<T>, "a GpuArray contains numbers (not bool), or structs made of numbers");
+    using State = detail::gpu::ArrayState;
+    mutable std::vector<T> host_;
+    State state_;
+
+    friend class detail::gpu::Binder;
+    void sync(detail::gpu::Device& device) const {
+        if (!state_.memory || state_.device == &device) return;
+        read();
+        state_.release();
+    }
+    void read() const { if (state_.newest == State::OnGpu) state_.download(host_.data(), host_.size() * sizeof(T)); }
+    void write() {
+        read();
+        if (state_.newest != State::OnHost) state_.newest = State::OnHost;
+    }
+
+public:
+    using value_type = T;
+
+    GpuArray() = default;
+    explicit GpuArray(std::size_t size, const T& value = T{}) : host_(size, value) {}
+    GpuArray(std::initializer_list<T> values) : host_(values) {}
+    explicit GpuArray(std::vector<T> values) : host_(std::move(values)) {}
+    GpuArray(const GpuArray& other) : host_(other.vector()) {}
+    GpuArray(GpuArray&&) noexcept = default;
+    GpuArray& operator=(const GpuArray& other) { return *this = GpuArray(other); }
+    GpuArray& operator=(GpuArray&&) noexcept = default;
+
+    std::size_t size() const noexcept { return host_.size(); }
+    bool empty() const noexcept { return host_.empty(); }
+
+    /// The values, to read them: they do not have to be sent again.
+    const std::vector<T>& vector() const { read(); return host_; }
+
+    T& operator[](std::size_t i) { if (state_.newest != State::OnHost) write(); return host_[i]; }
+    const T& operator[](std::size_t i) const { read(); return host_[i]; }
+    T* data() { write(); return host_.data(); }
+    const T* data() const { read(); return host_.data(); }
+    T* begin() { return data(); }
+    T* end() { return data() + size(); }
+    const T* begin() const { return data(); }
+    const T* end() const { return data() + size(); }
+
+    /// Keeps the values, like std::vector::resize.
+    void resize(std::size_t size, const T& value = T{}) {
+        read();
+        state_.release();
+        host_.resize(size, value);
+    }
+};
+
+/// A device that can run a gpu for, seen through a technology.
+struct GpuDevice {
+    std::string name;       // "NVIDIA GeForce RTX 4070"
+    std::string technology; // "CUDA", "HIP", "Metal", "Vulkan", "OpenCL", "Direct3D 11"
+};
+
+/// Everything found on this machine. A card appears once for each technology.
+inline std::vector<GpuDevice> gpu_devices() {
+    std::vector<GpuDevice> list;
+    for (const auto* device : detail::gpu::Devices::instance().all()) list.push_back({device->name, device->technology});
+    return list;
+}
+/// The device in use; empty when the loops run on the processor.
+inline std::optional<GpuDevice> gpu_device() {
+    const auto* device = detail::gpu::Devices::instance().current();
+    if (!device) return std::nullopt;
+    return GpuDevice{device->name, device->technology};
+}
+/// Chooses the first device whose technology or name contains this text;
+/// "processor" for none, "" for the best one. Returns false, and changes
+/// nothing, when there is no such device.
+inline bool gpu_use(std::string_view name) { return detail::gpu::Devices::instance().use(name); }
+
+/// Where the loops have run since the start of the program.
+struct GpuReport {
+    std::size_t gpu = 0;       // loops run by a GPU
+    std::size_t processor = 0; // loops run by the processor
+    std::string reason;        // why the last of these was
+};
+inline GpuReport gpu_report() {
+    auto& report = detail::gpu::Report::instance();
+    std::lock_guard<std::mutex> lock(report.mutex);
+    return {report.gpu, report.processor, report.reason};
+}
+
+// ---- elements modified by several turns ----
+
+/// place += value in one step, even if other turns do the same. Returns the
+/// previous value. For int and unsigned: histogram, counter, position in a list.
+template <class T>
+T atomic_add(T& place, std::common_type_t<T> value) {
+    static_assert(std::is_integral_v<T> && sizeof(T) == 4, "atomic_add works on int and unsigned");
+#if defined(_MSC_VER) && !defined(__clang__)
+    return static_cast<T>(_InterlockedExchangeAdd(reinterpret_cast<volatile long*>(&place), static_cast<long>(value)));
+#else
+    return __atomic_fetch_add(&place, value, __ATOMIC_RELAXED);
+#endif
+}
+namespace detail::gpu {
+template <class T, class Better>
+T atomic_choice(T& place, T value, Better better) {
+    static_assert(std::is_integral_v<T> && sizeof(T) == 4, "atomic_min and atomic_max work on int and unsigned");
+#if defined(_MSC_VER) && !defined(__clang__)
+    auto* const memory = reinterpret_cast<volatile long*>(&place);
+    long old = *memory;
+    while (better(value, static_cast<T>(old))) {
+        const long seen = _InterlockedCompareExchange(memory, static_cast<long>(value), old);
+        if (seen == old) break;
+        old = seen;
+    }
+    return static_cast<T>(old);
+#else
+    T old = __atomic_load_n(&place, __ATOMIC_RELAXED);
+    while (better(value, old) && !__atomic_compare_exchange_n(&place, &old, value, true, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
+    return old;
+#endif
+}
+} // namespace detail::gpu
+/// place = the smallest, or the largest, of place and value.
+template <class T>
+T atomic_min(T& place, std::common_type_t<T> value) { return detail::gpu::atomic_choice(place, value, [](T a, T b) { return a < b; }); }
+template <class T>
+T atomic_max(T& place, std::common_type_t<T> value) { return detail::gpu::atomic_choice(place, value, [](T a, T b) { return a > b; }); }
+
+template <class T, class V>
+auto atomic_add(const detail::gpu::Place<T>& place, const V& value) { return detail::gpu::atomic(detail::gpu::Op::Add, place, value); }
+template <class T, class V>
+auto atomic_min(const detail::gpu::Place<T>& place, const V& value) { return detail::gpu::atomic(detail::gpu::Op::Less, place, value); }
+template <class T, class V>
+auto atomic_max(const detail::gpu::Place<T>& place, const V& value) { return detail::gpu::atomic(detail::gpu::Op::LessEqual, place, value); }
+
+} // namespace stde
+
+#endif // CXXE_STDE_GPU

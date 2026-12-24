@@ -1,0 +1,2 @@
+@gpu float twice(float x); // error: @gpu can only be applied to a function with its body
+int main() {}

@@ -49,6 +49,7 @@ are ordinary names elsewhere:
 | `try` | in front of an expression; `try {` and `try :` are those of C++ |
 | `spawn` | it starts an operand and is followed by a call or a block |
 | `parallel` | it starts a statement and is followed by `for (` or `{` |
+| `gpu` | it starts a statement and is followed by `for (` |
 | `lock` | it starts a statement: `lock (…) {` |
 | `as` | between the value of a `match` and its `{` |
 
@@ -517,3 +518,53 @@ reverse.
 - `spawn`, `parallel` and `lock` do not make shared data safe by themselves: two
   threads using a variable that one of them modifies is undefined, as in C++.
   [Safe code](#safe-code) detects the common cases.
+
+## GPU loops
+
+### gpu for
+
+- `gpu for` accepts the headers of [`parallel for`](#parallel). Two or three of them
+  in a row, `gpu for (…) gpu for (…) body`, make a single loop over all the
+  combinations; the bounds of one cannot depend on the variable of another.
+- The device is chosen by the first loop that runs: a graphics card if there is one,
+  a separate one rather than one integrated in the processor. The body is then
+  translated for it, once for each loop and device.
+- The loop runs on the threads of the processor, like a `parallel for`, when there is
+  no card, or when the card lacks something that the loop uses: `double`, integers of
+  64 bits, enough memory bindings. This is decided before anything is modified. If
+  the card fails while it runs the loop, `stde::GpuError` is thrown.
+- `gpu for` returns when all the turns are over, and their results can be read.
+- The variables of the program are read once, before the loop. Those that can be used
+  are numbers, enums, trivially copyable structs, and containers of these that
+  `std::data` and `std::size` accept. Only the elements of containers can be
+  modified. A container that is `const` is not copied back. Two containers that share
+  a part of their memory send the loop to the processor.
+- Two turns that use the same element, one of which modifies it, are undefined, as with
+  threads. `stde::atomic_add`, `atomic_min` and `atomic_max` are allowed.
+- An index out of the bounds of a container is undefined, as in C++. A `gpu for` is
+  therefore an error in [safe code](#safe-code), except in `unsafe`.
+- Integers give the same results as in C++. For `float` and `double`, `+ - * /` and
+  `sqrt` are those of the card; the other functions of `<cmath>` are less precise
+  than on the processor. `NaN` and infinities are respected.
+
+### Reductions
+
+- A number declared outside of the loop can be modified by statements that all have the
+  same form: `x += v`, `x -= v`, `++x`, `x++`, `--x`, `x--` (a sum); `x *= v`; `x &= v`;
+  `x |= v`; `x ^= v`; `x = std::min(x, v)`; `x = std::max(x, v)`. Its value cannot be
+  used in the loop.
+- Each turn starts with the neutral value of the operation. The results of the turns are
+  combined together, then with the value that the variable had. The order is not
+  specified: the sum of `float` values can vary slightly from one device to another.
+
+### @gpu
+
+- `@gpu` applies to a function or operator with its body, outside of a class, whose
+  parameters are numbers, structs, or references to containers. It remains an ordinary
+  function for the rest of the program.
+- Its parameters and `return` follow the rules of C++. It can call other `@gpu`
+  functions declared before it, but not itself: a recursive call sends the loop to
+  the processor.
+- The global variables that it reads have the value that they had when the loop started.
+- `match` chooses values, not types. As an expression, it needs a `default`, or all the
+  values of an enum.

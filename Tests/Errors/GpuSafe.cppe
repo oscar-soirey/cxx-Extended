@@ -1,0 +1,5 @@
+#include <vector>
+safe void clear(std::vector<int>& v) {
+    gpu for (int& x : v) x = 0; // error: a gpu for cannot be checked
+}
+int main() {}

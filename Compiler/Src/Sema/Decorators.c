@@ -167,6 +167,19 @@ static void check_lifecycle(const IR *ir, const IRNode *d, const IRNode *t) {
     ir_die_at(ir, d->first_tok, "@%s cannot be applied to this declaration", d->name);
 }
 
+/* @gpu: a function whose body is known, and that depends on nothing else. */
+static void check_gpu(const IR *ir, const IRNode *d, const IRNode *fn) {
+    int64_t p = fn->parent, c;
+    if (fn->kind == N_METHOD || (fn->kind == N_OPERATOR_FUNCTION && p >= 0 && (ir->nodes[p].kind == N_CLASS || ir->nodes[p].kind == N_STRUCT || ir->nodes[p].kind == N_UNION)))
+        ir_die_at(ir, d->first_tok, "@gpu cannot be applied to a method: write a function that receives the object");
+    if ((fn->kind != N_FUNCTION && fn->kind != N_OPERATOR_FUNCTION) || fn->tok_b == UINT64_MAX)
+        ir_die_at(ir, d->first_tok, "@gpu can only be applied to a function with its body");
+    if (p >= 0 && ir->nodes[p].kind == N_TEMPLATE) ir_die_at(ir, d->first_tok, "@gpu cannot be applied to a template: write one function for each type");
+    for (c = fn->first_child; c >= 0; c = ir->nodes[c].next_sibling)
+        if (ir->nodes[c].kind == N_DECORATOR && !(ir->nodes[c].flags & NF_DECORATOR_NATIVE))
+            ir_die_at(ir, ir->nodes[c].first_tok, "a @gpu function cannot have another decorator: it would not run on the GPU");
+}
+
 /* Whitespace-insensitive comparison of two types. */
 static int same_type(const char *a, const char *b) {
     a = a ? a : "";
@@ -223,6 +236,7 @@ void resolve_decorators(IR *ir) {
         if (d->flags & NF_DECORATOR_REGISTER) { check_register(ir, d, (int64_t)d->aux); target->flags |= NF_REGISTERED; }
         else if (d->flags & NF_DECORATOR_EXPOSED) { check_exposed(ir, target); target->flags |= NF_EXPOSED; }
         else if (d->flags & NF_DECORATOR_LIFECYCLE) check_lifecycle(ir, d, target);
+        else if (d->flags & NF_DECORATOR_GPU) check_gpu(ir, d, target);
         else if (d->flags & NF_DECORATOR_SERIALIZE) {
             if ((target->kind != N_CLASS && target->kind != N_STRUCT) || (target->flags & NF_FORWARD_DECL))
                 ir_die_at(ir, d->first_tok, "@serializable can only be applied to the definition of a class or struct");

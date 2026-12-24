@@ -145,7 +145,7 @@ void emit_parallel(Emit *e, const IRNode *node) {
 }
 
 /* `i < last`: the other side of the comparison, and whether it is inclusive. */
-static size_t loop_limit(const IR *ir, size_t a, size_t b, const char *name, int *inclusive) {
+size_t loop_limit(const IR *ir, size_t a, size_t b, const char *name, int *inclusive) {
     const TokenVec *tv = &ir->tokens;
     if (!tok_is(tv, a, name) || a + 2 > b) return TOK_NONE;
     *inclusive = tok_is(tv, a + 1, "<=") || tok_is(tv, a + 1, ">=");
@@ -154,7 +154,7 @@ static size_t loop_limit(const IR *ir, size_t a, size_t b, const char *name, int
 }
 
 /* `++i`, `i--`, `i += 2`: writes the step. */
-static int put_step(Emit *e, size_t a, size_t b, const char *name) {
+int put_step(Emit *e, size_t a, size_t b, const char *name) {
     const TokenVec *tv = &e->ir->tokens;
     if (b == a + 1 && (tok_is(tv, a, name) || tok_is(tv, b, name))) {
         size_t op = tok_is(tv, a, name) ? b : a;

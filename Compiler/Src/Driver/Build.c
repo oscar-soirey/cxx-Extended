@@ -295,6 +295,9 @@ static int build_program(const BuildPlan *plan, const BuildOptions *o, PathList 
     put_argument(&cmd, "-o");
     put_argument(&cmd, plan->program);
     for (i = 0; i < plan->extra_n; ++i) put_argument(&cmd, plan->extra[i]);
+#ifdef __linux__
+    put_argument(&cmd, "-ldl"); /* <gpu> opens the driver; part of the C library since glibc 2.34 */
+#endif
     result = run_shell(cmd.data);
     if (result) fprintf(stderr, "cxxe: error: the C++ compiler failed (%s)\n", cxx);
     str_free(&cmd);

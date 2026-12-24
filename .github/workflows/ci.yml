@@ -47,6 +47,9 @@ jobs:
           printf '#!/bin/sh\nexec /usr/bin/clang++ -stdlib=libc++ "$@"\n' > "$RUNNER_TEMP/libcxx/clang++"
           chmod +x "$RUNNER_TEMP/libcxx/clang++"
           echo "$RUNNER_TEMP/libcxx" >> "$GITHUB_PATH"
+      # programs that imitate a graphics card, for <gpu>; macOS and Windows have theirs
+      - if: matrix.name == 'Linux g++'
+        run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers libvulkan1 pocl-opencl-icd ocl-icd-libopencl1
       - name: Test
         run: python Tests/run_tests.py --cxxe dist/cxxe${{ runner.os == 'Windows' && '.exe' || '' }} --cxx ${{ matrix.cxx }} --std ${{ matrix.std }}
       - name: Migration of a C++ project

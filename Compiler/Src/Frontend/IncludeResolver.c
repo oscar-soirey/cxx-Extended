@@ -159,7 +159,7 @@ static int64_t clone_declaration_shape(IR *dst, const IR *src, int64_t src_id, i
     /* Keep access bits; drop semantic flags (registration...) that belong to
        the header's own translation. */
     dst->nodes[n].flags = (orig->flags & (NF_ACCESS_MASK | NF_PARAM_HAS_DEFAULT | NF_HAS_INITIALIZER | NF_ARRAY | NF_FORWARD_DECL |
-                                          NF_PROPERTY_COMPUTED | NF_ENUM_SCOPED | NF_OWN)) | NF_EXTERNAL_DECL;
+                                          NF_PROPERTY_COMPUTED | NF_ENUM_SCOPED | NF_OWN | NF_GPU)) | NF_EXTERNAL_DECL;
     dst->nodes[n].aux = UINT64_MAX;
     node_set_name(dst, n, orig->name);
     node_set_qualified(dst, n, orig->qualified);

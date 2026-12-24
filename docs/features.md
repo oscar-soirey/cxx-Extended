@@ -522,6 +522,69 @@ int main() {
 `parallel_sort`; [`<channel>`](stdlib.md#channel) passes values between tasks;
 [`<guarded>`](stdlib.md#guarded) ties data to its lock.
 
+## GPU loops
+
+`gpu for` runs a loop on the graphics card. It is written like `parallel for`, and
+works with the cards of every vendor, without any SDK or option.
+
+```cpp
+@gpu float brightness(float r, float g, float b) {        // can be called on the GPU
+    return 0.2f * r + 0.7f * g + 0.1f * b;
+}
+
+int main() {
+    std::vector<float> pixels(1'000'000 * 3, 0.5f), grey(1'000'000);
+    float gain = 2;
+    gpu for (int i = 0; i < 1'000'000; ++i) {
+        grey[i] = gain * brightness(pixels[3 * i], pixels[3 * i + 1], pixels[3 * i + 2]);
+    }
+    std::cout << grey[42] << "\n";                        // prints 1
+
+    float total = 0, highest = 0;
+    gpu for (float value : grey) {
+        total += value;                                   // combined by all the turns
+        highest = std::max(highest, value);
+    }
+    std::cout << total << " " << highest << "\n";         // prints 1e+06 1
+
+    std::vector<int> table(100 * 100);
+    gpu for (int y = 0; y < 100; ++y) gpu for (int x = 0; x < 100; ++x) table[y * 100 + x] = x * y;
+    std::cout << table[99 * 100 + 99] << "\n";            // prints 9801
+}
+```
+
+The loop uses the variables around it: numbers, structs made of numbers, and
+containers whose elements are next to each other (`std::vector`, `std::array`, C
+arrays, `std::span`…). The containers are copied to the card before the loop, and
+back after it. When several loops use the same data, a
+[`stde::GpuArray`](stdlib.md#gpu) keeps it on the card between them.
+
+All the turns run at the same time. A variable declared outside can therefore only be
+combined, always by the same operation: `total += x`, `count++`, `product *= x`,
+`best = std::min(best, x)`, `flags |= x`… Anything else is an error, as well as
+what a card cannot do:
+
+```cpp error
+int main() {
+    std::vector<int> v(10);
+    int last = 0;
+    gpu for (int i = 0; i < 10; ++i) last = v[i];   // which turn would be the last?
+}
+```
+
+| In a `gpu for` | |
+|---|---|
+| Yes | `if`, `for`, `while`, `match` on values, `continue`, variables, arrays, structs, `<cmath>`, `std::min`, `max`, `clamp`, `swap`, `@gpu` functions and operators, `stde::atomic_add` |
+| No | `break` or `return` out of the loop, exceptions, `new`, pointers, text, printing, lambdas, functions without `@gpu` |
+
+Without a graphics card, or when it cannot run a loop, the threads of the processor
+run it: the program works everywhere. `CXXE_GPU_LOG=1` prints where each loop
+runs, and why. The usual reason is `double`, which many cards do not have: in
+C++, `x * 0.1` is a `double` even if `x` is a `float`. Write `0.1f`.
+
+A graphics card is worth it for many turns that compute a lot. Copying the data takes
+time: for a simple sum over a vector, `parallel for` is often faster.
+
 ## Custom decorators
 
 A decorator wraps functions. `func` is the decorated function.

@@ -12,6 +12,7 @@ the namespace `stde`. They are found without any `-I` option.
 | [`<checked>`](#checked) | integers that never overflow silently |
 | [`<event>`](#event) | call functions when something happens |
 | [`<task>`](#task) | work on several threads |
+| [`<gpu>`](#gpu) | loops on the graphics card |
 | [`<channel>`](#channel) | pass values between tasks |
 | [`<guarded>`](#guarded) | data that can only be used while locked |
 | [`<ioutput>`](#ioutput) | redirect everything a program prints |
@@ -241,6 +242,58 @@ int main() {
 | `parallel_chunks(count, f)` | calls `f(first, last)` on parts of `0..count` |
 | `parallel_width()` | number of tasks that run at once |
 | `blocking(f)` | runs `f`, which waits for something external, and lets the pool use another thread meanwhile |
+
+## gpu
+
+Included automatically by the files that use [`gpu for` or `@gpu`](features.md#gpu-loops).
+
+```cpp
+struct Particle { float x, speed; };
+
+int main() {
+    stde::GpuArray<Particle> particles(10000, {0, 1});    // stays on the card
+    for (int step = 0; step < 100; ++step) {
+        gpu for (auto& p : particles) p.x += p.speed * 0.5f;
+    }
+    std::cout << particles.vector()[7].x << "\n";         // prints 50
+
+    std::vector<int> dice(6000), histogram(6);
+    for (int i = 0; i < 6000; ++i) dice[i] = i % 6;
+    gpu for (int value : dice) stde::atomic_add(histogram[value], 1);
+    std::cout << histogram[3] << "\n";                    // prints 1000
+
+    auto device = stde::gpu_device();                     // empty without a graphics card
+    std::string name = device ? device->name : "processor";
+}
+```
+
+| | |
+|---|---|
+| `GpuArray<T>(size, value)`, `GpuArray<T>(vector)`, `GpuArray<T>{a, b}` | values copied between the processor and the card only when they are used on the other side |
+| `array[i]`, `begin()`, `end()`, `data()` | access from the processor. On an array that is not `const`, they mean that the values may change: they will be sent again |
+| `array.vector()` | the values, to read them |
+| `size()`, `empty()`, `resize(size, value)` | |
+| `atomic_add(place, v)`, `atomic_min`, `atomic_max` | modify an `int` or `unsigned` that several turns use; return the previous value |
+| `gpu_devices()` | the devices found: `name`, `technology` |
+| `gpu_device()` | the one in use, in a `std::optional` |
+| `gpu_use("vulkan")` | chooses by technology or part of the name; `"processor"`, or `""` for the best one. Returns `false` when nothing matches |
+| `gpu_report()` | number of loops run by the `gpu` and by the `processor`, and `reason` of the last of these |
+| `GpuError` | exception: the card or its driver failed |
+
+The library uses the first technology available:
+
+| | Cards | Needs, on the machine that runs the program |
+|---|---|---|
+| CUDA | NVIDIA | the driver, and NVRTC (CUDA toolkit); otherwise Vulkan or OpenCL is used |
+| HIP | AMD | ROCm; otherwise Vulkan or OpenCL is used |
+| Metal | Apple | nothing: part of macOS and iOS |
+| Vulkan | all, on Linux, Windows and Android | the driver |
+| OpenCL | all | the driver |
+| Direct3D 11 | all, on Windows | nothing: part of Windows |
+
+`CXXE_GPU=opencl` in the environment chooses like `gpu_use`, and `CXXE_GPU_LOG=1`
+prints where each loop runs. The programs that imitate a graphics card, such as llvmpipe,
+are only used when they are chosen.
 
 ## channel
 

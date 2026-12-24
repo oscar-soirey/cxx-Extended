@@ -158,7 +158,7 @@ def main():
     texts[main_u] = t
     comp = c.request("textDocument/completion", at(main_u, "@\n", offset=1))
     labels = sorted(i["label"] for i in comp["items"])
-    check("decorator completion lists only real decorators", labels == ["deprecated", "experimental", "exposed", "register", "serializable", "since", "trace"], labels)
+    check("decorator completion lists only real decorators", labels == ["deprecated", "experimental", "exposed", "gpu", "register", "serializable", "since", "trace"], labels)
     c.notify("textDocument/didChange", {"textDocument": {"uri": main_u, "version": 3}, "contentChanges": [{"text": main_t}]})
     texts[main_u] = main_t
 

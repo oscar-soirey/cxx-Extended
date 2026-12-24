@@ -181,6 +181,7 @@
 <a href="#own">own</a>
 <a href="#try-and-result">try and Result</a>
 <a href="#tasks">Tasks</a>
+<a href="#gpu-loops">GPU loops</a>
 <a href="#custom-decorators">Custom decorators</a>
 <a href="#reflection">Reflection</a>
 <a href="#enums">Enums</a>
@@ -205,6 +206,7 @@
 <a href="#specification-own">own</a>
 <a href="#try">try</a>
 <a href="#specification-tasks">Tasks</a>
+<a href="#specification-gpu-loops">GPU loops</a>
 <a class="chapter" href="#standard-library">Standard library</a>
 <a href="#json">json</a>
 <a href="#text">text</a>
@@ -213,6 +215,7 @@
 <a href="#checked">checked</a>
 <a href="#event">event</a>
 <a href="#task">task</a>
+<a href="#stdlib-gpu">gpu</a>
 <a href="#channel">channel</a>
 <a href="#guarded">guarded</a>
 <a href="#ioutput">ioutput</a>
@@ -273,6 +276,7 @@ cxxe build main.cppe player.cppe -o game # one program from several files
 cxxe build main.cppe util.cpp -o game -- -O2 -lm</code></pre>
 <p><code>build</code> translates the <code>.cppe</code> files and the <code>.hppe</code> headers they include, then calls the C++ compiler: <code>$CXX</code>, or g++, or clang++. What follows <code>--</code> is passed to it. Its errors refer to the lines of the <code>.cppe</code> files.</p>
 <p>Arguments after the file of <code>run</code> are those of the program.</p>
+<p>A program that uses <a href="#gpu-loops"><code>gpu for</code></a> needs nothing more: it opens the driver of the graphics card when it runs. <code>CXXE_GPU_LOG=1 cxxe run file.cppe</code> prints where its loops run.</p>
 <h2 id="translation">Translation</h2>
 <pre><code class="language-sh">cxxe translate main.cppe main.cpp   # '-' writes to the standard output
 cxxe check main.cppe player.cppe    # only report the errors</code></pre>
@@ -298,7 +302,7 @@ cxxe migrate --headers include    # also the headers of the folder</code></pre>
 <pre><code class="language-sh">cxxe runtime export generated/
 cxxe translate main.cppe generated/main.cpp
 g++ -std=c++20 -Igenerated -I&lt;cxxe folder&gt;/stde generated/*.cpp -pthread -o program</code></pre>
-<p><code>runtime header &lt;file&gt;</code> and <code>runtime source &lt;file&gt;</code> write only one of them. The runtime needs C++17 and no other library. <code>-pthread</code> is for <code>&lt;ioutput&gt;</code>.</p>
+<p><code>runtime header &lt;file&gt;</code> and <code>runtime source &lt;file&gt;</code> write only one of them. The runtime needs C++17 and no other library. <code>-pthread</code> is for <code>&lt;task&gt;</code> and <code>&lt;ioutput&gt;</code>; with a glibc older than 2.34, <code>&lt;gpu&gt;</code> also needs <code>-ldl</code>.</p>
 <h2 id="cmake">CMake</h2>
 <p><code>CMake/CXXE.cmake</code> lets the targets of a project contain <code>.cppe</code>, <code>.hppe</code> and <code>.he</code> files, with one line per target:</p>
 <pre><code class="language-cmake">cmake_minimum_required(VERSION 3.21)
@@ -365,6 +369,7 @@ cxxe_enable(game)                                      # one line per target</co
 <tr><td><code>switch</code> to turn an enum into text</td><td><code>stde::enum_to_string(value)</code></td></tr>
 <tr><td>hand-written JSON</td><td><code>@serializable</code></td></tr>
 <tr><td><code>std::thread</code>, <code>join</code>, a vector of threads</td><td><code>spawn</code>, <code>parallel for</code></td></tr>
+<tr><td>CUDA, OpenCL or a compute shader for a simple loop</td><td><code>gpu for</code></td></tr>
 <tr><td><code>std::lock_guard&lt;std::mutex&gt; l(m);</code> in a block</td><td><code>lock (m) { … }</code></td></tr>
 <tr><td>a function that reads untrusted data</td><td><code>safe</code> in front of it</td></tr>
 </table>
@@ -775,6 +780,45 @@ int main() {
 <li>In <a href="#safe-code">safe code</a>, a variable modified by several threads without <code>lock</code> or <code>std::atomic</code> is an error.</li>
 </ul>
 <p><a href="#task"><code>&lt;task&gt;</code></a> adds <code>parallel_map</code>, <code>parallel_reduce</code> and <code>parallel_sort</code>; <a href="#channel"><code>&lt;channel&gt;</code></a> passes values between tasks; <a href="#guarded"><code>&lt;guarded&gt;</code></a> ties data to its lock.</p>
+<h2 id="gpu-loops">GPU loops</h2>
+<p><code>gpu for</code> runs a loop on the graphics card. It is written like <code>parallel for</code>, and works with the cards of every vendor, without any SDK or option.</p>
+<pre><code class="language-cpp">@gpu float brightness(float r, float g, float b) {        // can be called on the GPU
+    return 0.2f * r + 0.7f * g + 0.1f * b;
+}
+
+int main() {
+    std::vector&lt;float&gt; pixels(1'000'000 * 3, 0.5f), grey(1'000'000);
+    float gain = 2;
+    gpu for (int i = 0; i &lt; 1'000'000; ++i) {
+        grey[i] = gain * brightness(pixels[3 * i], pixels[3 * i + 1], pixels[3 * i + 2]);
+    }
+    std::cout &lt;&lt; grey[42] &lt;&lt; "\n";                        // prints 1
+
+    float total = 0, highest = 0;
+    gpu for (float value : grey) {
+        total += value;                                   // combined by all the turns
+        highest = std::max(highest, value);
+    }
+    std::cout &lt;&lt; total &lt;&lt; " " &lt;&lt; highest &lt;&lt; "\n";         // prints 1e+06 1
+
+    std::vector&lt;int&gt; table(100 * 100);
+    gpu for (int y = 0; y &lt; 100; ++y) gpu for (int x = 0; x &lt; 100; ++x) table[y * 100 + x] = x * y;
+    std::cout &lt;&lt; table[99 * 100 + 99] &lt;&lt; "\n";            // prints 9801
+}</code></pre>
+<p>The loop uses the variables around it: numbers, structs made of numbers, and containers whose elements are next to each other (<code>std::vector</code>, <code>std::array</code>, C arrays, <code>std::span</code>…). The containers are copied to the card before the loop, and back after it. When several loops use the same data, a <a href="#stdlib-gpu"><code>stde::GpuArray</code></a> keeps it on the card between them.</p>
+<p>All the turns run at the same time. A variable declared outside can therefore only be combined, always by the same operation: <code>total += x</code>, <code>count++</code>, <code>product *= x</code>, <code>best = std::min(best, x)</code>, <code>flags |= x</code>… Anything else is an error, as well as what a card cannot do:</p>
+<pre><code class="language-cpp">int main() {
+    std::vector&lt;int&gt; v(10);
+    int last = 0;
+    gpu for (int i = 0; i &lt; 10; ++i) last = v[i];   // which turn would be the last?
+}</code></pre>
+<table>
+<tr><th>In a <code>gpu for</code></th><th></th></tr>
+<tr><td>Yes</td><td><code>if</code>, <code>for</code>, <code>while</code>, <code>match</code> on values, <code>continue</code>, variables, arrays, structs, <code>&lt;cmath&gt;</code>, <code>std::min</code>, <code>max</code>, <code>clamp</code>, <code>swap</code>, <code>@gpu</code> functions and operators, <code>stde::atomic_add</code></td></tr>
+<tr><td>No</td><td><code>break</code> or <code>return</code> out of the loop, exceptions, <code>new</code>, pointers, text, printing, lambdas, functions without <code>@gpu</code></td></tr>
+</table>
+<p>Without a graphics card, or when it cannot run a loop, the threads of the processor run it: the program works everywhere. <code>CXXE_GPU_LOG=1</code> prints where each loop runs, and why. The usual reason is <code>double</code>, which many cards do not have: in C++, <code>x * 0.1</code> is a <code>double</code> even if <code>x</code> is a <code>float</code>. Write <code>0.1f</code>.</p>
+<p>A graphics card is worth it for many turns that compute a lot. Copying the data takes time: for a simple sum over a vector, <code>parallel for</code> is often faster.</p>
 <h2 id="custom-decorators">Custom decorators</h2>
 <p>A decorator wraps functions. <code>func</code> is the decorated function.</p>
 <pre><code class="language-cpp">void @log(const std::string&amp; name, int level = 1) -&gt; func(...) {
@@ -971,6 +1015,7 @@ int main() {
 <tr><td><code>try</code></td><td>in front of an expression; <code>try {</code> and <code>try :</code> are those of C++</td></tr>
 <tr><td><code>spawn</code></td><td>it starts an operand and is followed by a call or a block</td></tr>
 <tr><td><code>parallel</code></td><td>it starts a statement and is followed by <code>for (</code> or <code>{</code></td></tr>
+<tr><td><code>gpu</code></td><td>it starts a statement and is followed by <code>for (</code></td></tr>
 <tr><td><code>lock</code></td><td>it starts a statement: <code>lock (…) {</code></td></tr>
 <tr><td><code>as</code></td><td>between the value of a <code>match</code> and its <code>{</code></td></tr>
 </table>
@@ -1231,6 +1276,30 @@ int main() {
 <li><code>lock (a, b) { … }</code> locks the mutexes, without a risk of deadlock between them, and unlocks them when the block is left in any way. The mutexes are anything with <code>lock</code>, <code>try_lock</code> and <code>unlock</code>.</li>
 <li><code>spawn</code>, <code>parallel</code> and <code>lock</code> do not make shared data safe by themselves: two threads using a variable that one of them modifies is undefined, as in C++. <a href="#specification-safe-code">Safe code</a> detects the common cases.</li>
 </ul>
+<h2 id="specification-gpu-loops">GPU loops</h2>
+<h3 id="gpu-for">gpu for</h3>
+<ul>
+<li><code>gpu for</code> accepts the headers of <a href="#parallel"><code>parallel for</code></a>. Two or three of them in a row, <code>gpu for (…) gpu for (…) body</code>, make a single loop over all the combinations; the bounds of one cannot depend on the variable of another.</li>
+<li>The device is chosen by the first loop that runs: a graphics card if there is one, a separate one rather than one integrated in the processor. The body is then translated for it, once for each loop and device.</li>
+<li>The loop runs on the threads of the processor, like a <code>parallel for</code>, when there is no card, or when the card lacks something that the loop uses: <code>double</code>, integers of 64 bits, enough memory bindings. This is decided before anything is modified. If the card fails while it runs the loop, <code>stde::GpuError</code> is thrown.</li>
+<li><code>gpu for</code> returns when all the turns are over, and their results can be read.</li>
+<li>The variables of the program are read once, before the loop. Those that can be used are numbers, enums, trivially copyable structs, and containers of these that <code>std::data</code> and <code>std::size</code> accept. Only the elements of containers can be modified. A container that is <code>const</code> is not copied back. Two containers that share a part of their memory send the loop to the processor.</li>
+<li>Two turns that use the same element, one of which modifies it, are undefined, as with threads. <code>stde::atomic_add</code>, <code>atomic_min</code> and <code>atomic_max</code> are allowed.</li>
+<li>An index out of the bounds of a container is undefined, as in C++. A <code>gpu for</code> is therefore an error in <a href="#specification-safe-code">safe code</a>, except in <code>unsafe</code>.</li>
+<li>Integers give the same results as in C++. For <code>float</code> and <code>double</code>, <code>+ - * /</code> and <code>sqrt</code> are those of the card; the other functions of <code>&lt;cmath&gt;</code> are less precise than on the processor. <code>NaN</code> and infinities are respected.</li>
+</ul>
+<h3 id="reductions">Reductions</h3>
+<ul>
+<li>A number declared outside of the loop can be modified by statements that all have the same form: <code>x += v</code>, <code>x -= v</code>, <code>++x</code>, <code>x++</code>, <code>--x</code>, <code>x--</code> (a sum); <code>x *= v</code>; <code>x &amp;= v</code>; <code>x |= v</code>; <code>x ^= v</code>; <code>x = std::min(x, v)</code>; <code>x = std::max(x, v)</code>. Its value cannot be used in the loop.</li>
+<li>Each turn starts with the neutral value of the operation. The results of the turns are combined together, then with the value that the variable had. The order is not specified: the sum of <code>float</code> values can vary slightly from one device to another.</li>
+</ul>
+<h3 id="gpu">@gpu</h3>
+<ul>
+<li><code>@gpu</code> applies to a function or operator with its body, outside of a class, whose parameters are numbers, structs, or references to containers. It remains an ordinary function for the rest of the program.</li>
+<li>Its parameters and <code>return</code> follow the rules of C++. It can call other <code>@gpu</code> functions declared before it, but not itself: a recursive call sends the loop to the processor.</li>
+<li>The global variables that it reads have the value that they had when the loop started.</li>
+<li><code>match</code> chooses values, not types. As an expression, it needs a <code>default</code>, or all the values of an enum.</li>
+</ul>
 
 <h1 id="standard-library">Standard library</h1>
 <p>Headers shipped with cxxe, on top of the C++ standard library. Everything is in the namespace <code>stde</code>. They are found without any <code>-I</code> option.</p>
@@ -1243,6 +1312,7 @@ int main() {
 <tr><td><a href="#checked"><code>&lt;checked&gt;</code></a></td><td>integers that never overflow silently</td></tr>
 <tr><td><a href="#event"><code>&lt;event&gt;</code></a></td><td>call functions when something happens</td></tr>
 <tr><td><a href="#task"><code>&lt;task&gt;</code></a></td><td>work on several threads</td></tr>
+<tr><td><a href="#stdlib-gpu"><code>&lt;gpu&gt;</code></a></td><td>loops on the graphics card</td></tr>
 <tr><td><a href="#channel"><code>&lt;channel&gt;</code></a></td><td>pass values between tasks</td></tr>
 <tr><td><a href="#guarded"><code>&lt;guarded&gt;</code></a></td><td>data that can only be used while locked</td></tr>
 <tr><td><a href="#ioutput"><code>&lt;ioutput&gt;</code></a></td><td>redirect everything a program prints</td></tr>
@@ -1417,6 +1487,48 @@ int main() {
 <tr><td><code>parallel_width()</code></td><td>number of tasks that run at once</td></tr>
 <tr><td><code>blocking(f)</code></td><td>runs <code>f</code>, which waits for something external, and lets the pool use another thread meanwhile</td></tr>
 </table>
+<h2 id="stdlib-gpu">gpu</h2>
+<p>Included automatically by the files that use <a href="#gpu-loops"><code>gpu for</code> or <code>@gpu</code></a>.</p>
+<pre><code class="language-cpp">struct Particle { float x, speed; };
+
+int main() {
+    stde::GpuArray&lt;Particle&gt; particles(10000, {0, 1});    // stays on the card
+    for (int step = 0; step &lt; 100; ++step) {
+        gpu for (auto&amp; p : particles) p.x += p.speed * 0.5f;
+    }
+    std::cout &lt;&lt; particles.vector()[7].x &lt;&lt; "\n";         // prints 50
+
+    std::vector&lt;int&gt; dice(6000), histogram(6);
+    for (int i = 0; i &lt; 6000; ++i) dice[i] = i % 6;
+    gpu for (int value : dice) stde::atomic_add(histogram[value], 1);
+    std::cout &lt;&lt; histogram[3] &lt;&lt; "\n";                    // prints 1000
+
+    auto device = stde::gpu_device();                     // empty without a graphics card
+    std::string name = device ? device-&gt;name : "processor";
+}</code></pre>
+<table>
+<tr><td><code>GpuArray&lt;T&gt;(size, value)</code>, <code>GpuArray&lt;T&gt;(vector)</code>, <code>GpuArray&lt;T&gt;{a, b}</code></td><td>values copied between the processor and the card only when they are used on the other side</td></tr>
+<tr><td><code>array[i]</code>, <code>begin()</code>, <code>end()</code>, <code>data()</code></td><td>access from the processor. On an array that is not <code>const</code>, they mean that the values may change: they will be sent again</td></tr>
+<tr><td><code>array.vector()</code></td><td>the values, to read them</td></tr>
+<tr><td><code>size()</code>, <code>empty()</code>, <code>resize(size, value)</code></td><td></td></tr>
+<tr><td><code>atomic_add(place, v)</code>, <code>atomic_min</code>, <code>atomic_max</code></td><td>modify an <code>int</code> or <code>unsigned</code> that several turns use; return the previous value</td></tr>
+<tr><td><code>gpu_devices()</code></td><td>the devices found: <code>name</code>, <code>technology</code></td></tr>
+<tr><td><code>gpu_device()</code></td><td>the one in use, in a <code>std::optional</code></td></tr>
+<tr><td><code>gpu_use("vulkan")</code></td><td>chooses by technology or part of the name; <code>"processor"</code>, or <code>""</code> for the best one. Returns <code>false</code> when nothing matches</td></tr>
+<tr><td><code>gpu_report()</code></td><td>number of loops run by the <code>gpu</code> and by the <code>processor</code>, and <code>reason</code> of the last of these</td></tr>
+<tr><td><code>GpuError</code></td><td>exception: the card or its driver failed</td></tr>
+</table>
+<p>The library uses the first technology available:</p>
+<table>
+<tr><th></th><th>Cards</th><th>Needs, on the machine that runs the program</th></tr>
+<tr><td>CUDA</td><td>NVIDIA</td><td>the driver, and NVRTC (CUDA toolkit); otherwise Vulkan or OpenCL is used</td></tr>
+<tr><td>HIP</td><td>AMD</td><td>ROCm; otherwise Vulkan or OpenCL is used</td></tr>
+<tr><td>Metal</td><td>Apple</td><td>nothing: part of macOS and iOS</td></tr>
+<tr><td>Vulkan</td><td>all, on Linux, Windows and Android</td><td>the driver</td></tr>
+<tr><td>OpenCL</td><td>all</td><td>the driver</td></tr>
+<tr><td>Direct3D 11</td><td>all, on Windows</td><td>nothing: part of Windows</td></tr>
+</table>
+<p><code>CXXE_GPU=opencl</code> in the environment chooses like <code>gpu_use</code>, and <code>CXXE_GPU_LOG=1</code> prints where each loop runs. The programs that imitate a graphics card, such as llvmpipe, are only used when they are chosen.</p>
 <h2 id="channel">channel</h2>
 <pre><code class="language-cpp">#include &lt;channel&gt;
 

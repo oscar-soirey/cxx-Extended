@@ -16,6 +16,7 @@ cxxe run Examples/hello.cppe
 | [`settings.cppe`](settings.cppe) | `@serializable`, `<json>`, `<file>` |
 | [`safe.cppe`](safe.cppe) | `safe` and `unsafe` code |
 | [`ownership.cppe`](ownership.cppe) | `own`, `<result>` and `try`, `<checked>`, complete `match` |
+| [`gpu.cppe`](gpu.cppe) | `gpu for`, `@gpu`, `stde::GpuArray`, a reduction |
 
 [`CMake/example`](../CMake/example) is a complete CMake project with headers
 and a library.

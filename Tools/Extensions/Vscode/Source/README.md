@@ -7,7 +7,7 @@ language server. The server is built on the compiler's own modules, so its diagn
 ## Features
 
 - **Highlighting**: the full C++ grammar of VS Code plus CXXE syntax (`@decorators`, `property` / `get` / `set`,
-  `match`, `defer`, `dynamic`, `safe`, `spawn` / `parallel` / `lock`, `$"{interpolated}"` strings, `?->`, `??`), and semantic highlighting (properties, parameters, named-argument labels,
+  `match`, `defer`, `dynamic`, `safe`, `spawn` / `parallel` / `gpu for` / `lock`, `$"{interpolated}"` strings, `?->`, `??`), and semantic highlighting (properties, parameters, named-argument labels,
   locals, types, decorators).
 - **Diagnostics while typing**: CXXE errors at the right `line:column` (unknown named argument, invalid
   decorator, property without setter, unbalanced brackets...).
